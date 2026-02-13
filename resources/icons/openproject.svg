@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <linearGradient id="opGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#0E7FC1;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#064E7B;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Main triangle/project symbol -->
+  <path d="M12 3 L21 19 L3 19 Z" fill="url(#opGradient)" opacity="0.9"/>
+  
+  <!-- Connected nodes representing project structure -->
+  <circle cx="12" cy="8" r="1.5" fill="#ffffff"/>
+  <circle cx="8" cy="15" r="1.5" fill="#ffffff"/>
+  <circle cx="16" cy="15" r="1.5" fill="#ffffff"/>
+  
+  <!-- Connection lines -->
+  <line x1="12" y1="9.5" x2="8" y2="13.5" stroke="#ffffff" stroke-width="1" opacity="0.7"/>
+  <line x1="12" y1="9.5" x2="16" y2="13.5" stroke="#ffffff" stroke-width="1" opacity="0.7"/>
+</svg>

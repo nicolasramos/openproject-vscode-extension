@@ -1,0 +1,14 @@
+.vscode/**
+.vscode-test/**
+src/**
+.gitignore
+.vscodeignore
+.eslintrc.json
+tsconfig.json
+package-lock.json
+**/*.map
+**/*.ts
+
+# Keep README and CHANGELOG for Marketplace!
+!README.md
+!CHANGELOG.md

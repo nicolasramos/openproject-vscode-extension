@@ -1,0 +1,224 @@
+{
+    "name": "openproject-vscode",
+    "displayName": "OpenProject Integration",
+    "description": "View and manage OpenProject work packages directly from VS Code",
+    "version": "0.2.1",
+    "publisher": "nicolasramos",
+    "icon": "resources/icon.png",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/nicolasramos/openproject-vscode-extension"
+    },
+    "bugs": {
+        "url": "https://github.com/nicolasramos/openproject-vscode-extension/issues"
+    },
+    "homepage": "https://github.com/nicolasramos/openproject-vscode-extension#readme",
+    "galleryBanner": {
+        "color": "#0E7FC1",
+        "theme": "dark"
+    },
+    "engines": {
+        "vscode": "^1.85.0"
+    },
+    "categories": [
+        "Other"
+    ],
+    "keywords": [
+        "openproject",
+        "project management",
+        "tasks",
+        "work packages"
+    ],
+    "activationEvents": [
+        "onStartupFinished"
+    ],
+    "main": "./out/extension.js",
+    "contributes": {
+        "configuration": {
+            "title": "OpenProject",
+            "properties": {
+                "openproject.instanceUrl": {
+                    "type": "string",
+                    "default": "",
+                    "description": "URL of your OpenProject instance (e.g., https://your-instance.openproject.com)"
+                },
+                "openproject.autoRefresh": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Automatically refresh work packages"
+                },
+                "openproject.refreshInterval": {
+                    "type": "number",
+                    "default": 300,
+                    "description": "Auto-refresh interval in seconds"
+                },
+                "openproject.notifications.enabled": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Enable desktop notifications for work package updates"
+                },
+                "openproject.notifications.pollInterval": {
+                    "type": "number",
+                    "default": 300,
+                    "description": "Notification check interval in seconds (minimum 60)"
+                },
+                "openproject.gitCommitMessageFormat": {
+                    "type": "string",
+                    "default": "Refs #{id}: {subject}",
+                    "description": "Format for Git commit message. Variables: {id}, {subject}, {type}"
+                },
+                "openproject.commentTemplates": {
+                    "type": "array",
+                    "default": [
+                        "LGTM",
+                        "Needs changes",
+                        "On it",
+                        "Blocked",
+                        "Ready for review"
+                    ],
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Predefined comment templates for quick replies"
+                }
+            }
+        },
+        "viewsContainers": {
+            "activitybar": [
+                {
+                    "id": "openproject-explorer",
+                    "title": "OpenProject",
+                    "icon": "resources/icons/openproject.svg"
+                }
+            ]
+        },
+        "views": {
+            "openproject-explorer": [
+                {
+                    "id": "openproject.projects",
+                    "name": "Projects"
+                },
+                {
+                    "id": "openproject.myTasks",
+                    "name": "My Tasks"
+                }
+            ]
+        },
+        "commands": [
+            {
+                "command": "openproject.authenticate",
+                "title": "OpenProject: Authenticate"
+            },
+            {
+                "command": "openproject.refresh",
+                "title": "OpenProject: Refresh",
+                "icon": "$(refresh)"
+            },
+            {
+                "command": "openproject.viewActivities",
+                "title": "OpenProject: View Activities"
+            },
+            {
+                "command": "openproject.addComment",
+                "title": "OpenProject: Add Comment"
+            },
+            {
+                "command": "openproject.changeStatus",
+                "title": "OpenProject: Change Status"
+            },
+            {
+                "command": "openproject.openInBrowser",
+                "title": "OpenProject: Open in Browser"
+            },
+            {
+                "command": "openproject.testNotification",
+                "title": "OpenProject: Debug: Test Notification"
+            },
+            {
+                "command": "openproject.toggleFilter",
+                "title": "OpenProject: Toggle My Tasks Filter",
+                "icon": "$(filter)"
+            },
+            {
+                "command": "openproject.copyToCommit",
+                "title": "OpenProject: Copy to Commit Message"
+            }
+        ],
+        "menus": {
+            "view/title": [
+                {
+                    "command": "openproject.refresh",
+                    "when": "view == openproject.projects || view == openproject.myTasks",
+                    "group": "navigation"
+                },
+                {
+                    "command": "openproject.toggleFilter",
+                    "when": "view == openproject.projects && !openproject:filterActive",
+                    "group": "navigation",
+                    "alt": "openproject.toggleFilter"
+                },
+                {
+                    "command": "openproject.toggleFilter",
+                    "when": "view == openproject.projects && openproject:filterActive",
+                    "group": "navigation",
+                    "icon": "$(filter-filled)"
+                }
+            ],
+            "view/item/context": [
+                {
+                    "command": "openproject.viewActivities",
+                    "when": "viewItem == workPackage",
+                    "group": "openproject@1"
+                },
+                {
+                    "command": "openproject.addComment",
+                    "when": "viewItem == workPackage",
+                    "group": "openproject@2"
+                },
+                {
+                    "command": "openproject.changeStatus",
+                    "when": "viewItem == workPackage",
+                    "group": "openproject@3"
+                },
+                {
+                    "command": "openproject.copyToCommit",
+                    "when": "viewItem == workPackage",
+                    "group": "openproject@4"
+                },
+                {
+                    "command": "openproject.openInBrowser",
+                    "when": "viewItem == workPackage",
+                    "group": "openproject@5"
+                }
+            ]
+        }
+    },
+    "scripts": {
+        "vscode:prepublish": "npm run compile",
+        "compile": "tsc -p ./",
+        "watch": "tsc -watch -p ./",
+        "pretest": "npm run compile && npm run lint",
+        "lint": "eslint src --ext ts",
+        "test": "node ./out/test/runTest.js"
+    },
+    "devDependencies": {
+        "@types/form-data": "^2.2.1",
+        "@types/glob": "^8.1.0",
+        "@types/mocha": "^10.0.10",
+        "@types/node": "^20.x",
+        "@types/vscode": "^1.85.0",
+        "@typescript-eslint/eslint-plugin": "^6.x",
+        "@typescript-eslint/parser": "^6.x",
+        "@vscode/test-electron": "^2.5.2",
+        "eslint": "^8.x",
+        "glob": "^13.0.3",
+        "mocha": "^11.7.5",
+        "sharp": "^0.34.5",
+        "typescript": "^5.3.0"
+    },
+    "dependencies": {
+        "axios": "^1.6.0",
+        "form-data": "^4.0.5",
+        "marked": "^11.0.0"
+    }
+}

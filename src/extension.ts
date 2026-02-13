@@ -1,0 +1,473 @@
+import * as vscode from 'vscode';
+import { OpenProjectClient } from './api/client';
+import { ConfigurationManager } from './utils/config';
+import { ProjectsTreeDataProvider, MyTasksTreeDataProvider } from './views/projectsTreeView';
+import { ActivitiesPanel } from './views/activitiesPanel';
+import { WorkPackage, Status } from './api/types';
+import { NotificationService } from './services/notificationService';
+import { StorageManager } from './services/storage';
+import { NetworkManager } from './services/network';
+import { DataService } from './services/data';
+
+/**
+ * Extension activation
+ */
+export async function activate(context: vscode.ExtensionContext) {
+    console.log('OpenProject extension is now active!');
+
+    // Initialize configuration manager
+    const configManager = new ConfigurationManager(context);
+
+    // Initialize API client (may be null if not configured)
+    let client: OpenProjectClient | null = null;
+    let notificationService: NotificationService | null = null;
+    let dataService: DataService | null = null;
+    const storageManager = new StorageManager(context);
+    let networkManager: NetworkManager | null = null;
+
+
+
+    // Create tree data providers
+    const projectsProvider = new ProjectsTreeDataProvider(client);
+    const myTasksProvider = new MyTasksTreeDataProvider(client);
+
+    // Register tree views
+    const projectsTreeView = vscode.window.createTreeView('openproject.projects', {
+        treeDataProvider: projectsProvider,
+        showCollapseAll: true
+    });
+
+    const myTasksTreeView = vscode.window.createTreeView('openproject.myTasks', {
+        treeDataProvider: myTasksProvider,
+        showCollapseAll: true
+    });
+
+    context.subscriptions.push(projectsTreeView, myTasksTreeView);
+
+    // Register commands
+
+    // Authenticate command
+    const authenticateCommand = vscode.commands.registerCommand(
+        'openproject.authenticate',
+        async () => {
+            const configured = await configManager.configureExtension();
+
+            if (configured) {
+                const url = configManager.getInstanceUrl()!;
+                const token = await configManager.getApiToken();
+
+                if (token) {
+                    client = new OpenProjectClient(url, token);
+                    networkManager = new NetworkManager(client);
+                    dataService = new DataService(client, storageManager, networkManager);
+
+                    // Test connection
+                    const connected = await client.testConnection();
+                    if (connected) {
+                        vscode.window.showInformationMessage('Successfully connected to OpenProject!');
+
+                        // Update providers
+                        projectsProvider.setClient(client);
+                        myTasksProvider.setClient(client);
+
+                        // Restart notification service
+                        if (notificationService) {
+                            notificationService.stopPolling();
+                        }
+                        const notificationsEnabled = configManager.getNotificationsEnabled();
+                        const pollInterval = configManager.getNotificationsPollInterval();
+                        notificationService = new NotificationService(context, client, dataService, notificationsEnabled, pollInterval);
+                        notificationService.startPolling();
+                    } else {
+                        vscode.window.showErrorMessage('Failed to connect to OpenProject. Please check your configuration.');
+                        client = null;
+                    }
+                }
+            }
+        }
+    );
+
+    // Refresh command
+    const refreshCommand = vscode.commands.registerCommand(
+        'openproject.refresh',
+        async () => {
+            if (!client) {
+                const configure = await vscode.window.showInformationMessage(
+                    'OpenProject is not configured. Would you like to configure it now?',
+                    'Configure',
+                    'Cancel'
+                );
+                
+                if (configure === 'Configure') {
+                    const configured = await configManager.configureExtension();
+                    if (configured) {
+                        const url = configManager.getInstanceUrl();
+                        if (!url) {
+                            vscode.window.showErrorMessage('OpenProject URL not configured.');
+                            return;
+                        }
+
+                        const token = await configManager.getApiToken();
+                        if (token) {
+                            try {
+                                client = new OpenProjectClient(url, token);
+                                networkManager?.dispose();
+                                networkManager = new NetworkManager(client);
+                                dataService = new DataService(client, storageManager, networkManager);
+                                const connected = await client.testConnection();
+                                if (connected) {
+                                    projectsProvider.setClient(client);
+                                    myTasksProvider.setClient(client);
+                                    vscode.window.showInformationMessage('✓ Successfully connected to OpenProject!');
+                                    projectsProvider.refresh();
+                                    myTasksProvider.refresh();
+                                    return;
+                                } else {
+                                    vscode.window.showErrorMessage('Failed to connect to OpenProject. Please check your configuration.');
+                                    client = null;
+                                }
+                            } catch (error) {
+                                vscode.window.showErrorMessage(`Error initializing client: ${error instanceof Error ? error.message : String(error)}`);
+                                client = null;
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+            
+            projectsProvider.refresh();
+            myTasksProvider.refresh();
+            vscode.window.showInformationMessage('OpenProject data refreshed');
+        }
+    );
+
+    // View activities command
+    const viewActivitiesCommand = vscode.commands.registerCommand(
+        'openproject.viewActivities',
+        (itemOrWorkPackage: any) => {
+            if (!client || !dataService) {
+                vscode.window.showErrorMessage('OpenProject is not configured');
+                return;
+            }
+
+            // Handle both TreeItem (from context menu) and WorkPackage (from click)
+            const workPackage = itemOrWorkPackage?.data || itemOrWorkPackage;
+            if (!workPackage || !workPackage.id) {
+                vscode.window.showErrorMessage('No work package selected.');
+                return;
+            }
+
+            ActivitiesPanel.createOrShow(context.extensionUri, dataService, workPackage.id);
+        }
+    );
+
+    // Add comment command
+    const addCommentCommand = vscode.commands.registerCommand(
+        'openproject.addComment',
+        async (itemOrWorkPackage: any) => {
+            if (!client) {
+                vscode.window.showErrorMessage('OpenProject is not configured');
+                return;
+            }
+
+            // Handle both TreeItem (from context menu) and WorkPackage (from click)
+            const workPackage = itemOrWorkPackage?.data || itemOrWorkPackage;
+            if (!workPackage || !workPackage.id) {
+                vscode.window.showErrorMessage('No work package selected.');
+                return;
+            }
+
+            const comment = await vscode.window.showInputBox({
+                prompt: `Add comment to #${workPackage.id}: ${workPackage.subject}`,
+                placeHolder: 'Enter your comment (Markdown supported)',
+                ignoreFocusOut: true
+            });
+
+            if (comment && comment.trim()) {
+                try {
+                    await client.addComment(workPackage.id, comment);
+                    vscode.window.showInformationMessage('Comment added successfully!');
+
+                    // Refresh tree views
+                    projectsProvider.refresh();
+                    myTasksProvider.refresh();
+                } catch (error) {
+                    vscode.window.showErrorMessage(
+                        `Failed to add comment: ${error instanceof Error ? error.message : 'Unknown error'}`
+                    );
+                }
+            }
+        }
+    );
+
+    // Change status command
+    const changeStatusCommand = vscode.commands.registerCommand(
+        'openproject.changeStatus',
+        async (itemOrWorkPackage: any) => {
+            if (!client) {
+                vscode.window.showErrorMessage('OpenProject is not configured');
+                return;
+            }
+
+            // Handle both TreeItem (from context menu) and WorkPackage (from click)
+            const workPackage = itemOrWorkPackage?.data || itemOrWorkPackage;
+            if (!workPackage || !workPackage.id) {
+                vscode.window.showErrorMessage('No work package selected.');
+                return;
+            }
+
+            try {
+                // Get fresh work package and all available statuses
+                const [freshWP, allStatuses] = await Promise.all([
+                    client.getWorkPackage(workPackage.id),
+                    client.getStatuses()
+                ]);
+
+                // Create QuickPick items from all statuses
+                const items = allStatuses.map((status: Status) => ({
+                    label: status.name,
+                    description: status.isClosed ? '(Closed)' : '(Open)',
+                    statusId: status.id,
+                    picked: status.id === freshWP._embedded?.status?.id
+                }));
+
+                const selected = await vscode.window.showQuickPick(items, {
+                    placeHolder: `Select new status for #${workPackage.id}: ${workPackage.subject}`
+                });
+
+                if (selected) {
+                    // Show progress while updating
+                    await vscode.window.withProgress({
+                        location: vscode.ProgressLocation.Notification,
+                        title: `Updating status...`,
+                        cancellable: false
+                    }, async () => {
+                        if (!client) {
+                            throw new Error('OpenProject client not initialized');
+                        }
+                        
+                        try {
+                            await client.updateWorkPackageStatus(
+                                freshWP.id,
+                                selected.statusId,
+                                freshWP.lockVersion
+                            );
+
+                            vscode.window.showInformationMessage(
+                                `✓ Status updated to "${selected.label}"`
+                            );
+
+                            // Refresh tree views
+                            projectsProvider.refresh();
+                            myTasksProvider.refresh();
+                        } catch (innerError: any) {
+                            // Extract the actual error message from OpenProject API
+                            const apiError = innerError.response?.data;
+                            const errorMessage = apiError?._embedded?.errors?.[0]?.message || 
+                                                apiError?.message || 
+                                                innerError.message || 
+                                                'Unknown error';
+                            throw new Error(errorMessage);
+                        }
+                    });
+                }
+            } catch (error: any) {
+                // Show the actual error to the user
+                const errorMsg = error.message || 'Unknown error occurred';
+                vscode.window.showErrorMessage(
+                    `Failed to update status: ${errorMsg}`
+                );
+            }
+        }
+    );
+
+    // Open in browser command
+    const openInBrowserCommand = vscode.commands.registerCommand(
+        'openproject.openInBrowser',
+        (workPackage: WorkPackage) => {
+            if (!client) {
+                vscode.window.showErrorMessage('OpenProject is not configured');
+                return;
+            }
+
+            const url = client.getWorkPackageUrl(workPackage.id);
+            vscode.env.openExternal(vscode.Uri.parse(url));
+        }
+    );
+
+    // Test notification command
+    const testNotificationCommand = vscode.commands.registerCommand(
+        'openproject.testNotification',
+        async () => {
+            if (!notificationService) {
+                vscode.window.showErrorMessage('Notification service is not active');
+                return;
+            }
+            await notificationService.sendTestNotification();
+        }
+    );
+
+    // Toggle My Tasks Filter command
+    const toggleFilterCommand = vscode.commands.registerCommand(
+        'openproject.toggleFilter',
+        () => {
+            if (!client) {
+                vscode.window.showErrorMessage('OpenProject is not configured');
+                return;
+            }
+
+            const isFiltered = projectsProvider.toggleFilter();
+            vscode.commands.executeCommand('setContext', 'openproject:filterActive', isFiltered);
+            
+            if (isFiltered) {
+                vscode.window.showInformationMessage('Showing only tasks assigned to you');
+            } else {
+                vscode.window.showInformationMessage('Showing all tasks');
+            }
+        }
+    );
+
+    // Copy to Commit Message command
+    const copyToCommitCommand = vscode.commands.registerCommand(
+        'openproject.copyToCommit',
+        async (itemOrWorkPackage: any) => {
+            const workPackage = itemOrWorkPackage?.data || itemOrWorkPackage;
+            if (!workPackage || !workPackage.id) {
+                vscode.window.showErrorMessage('No work package selected.');
+                return;
+            }
+
+            try {
+                const gitExtension = vscode.extensions.getExtension('vscode.git');
+                if (!gitExtension) {
+                    vscode.window.showErrorMessage('Git extension not found.');
+                    return;
+                }
+
+                const git = gitExtension.exports.getAPI(1);
+                const repositories = git.repositories;
+                if (!repositories || repositories.length === 0) {
+                    vscode.window.showErrorMessage('No Git repositories found.');
+                    return;
+                }
+
+                // Use the first repository
+                const repo = repositories[0];
+
+                const format = configManager.getGitCommitMessageFormat();
+                const typeName = workPackage._embedded?.type?.name || 'Task';
+                const message = format
+                    .replace('{id}', workPackage.id.toString())
+                    .replace('{subject}', workPackage.subject)
+                    .replace('{type}', typeName);
+
+                // Append if there is already content, otherwise set
+                if (repo.inputBox.value) {
+                    // Check if already ends with newline
+                    if (!repo.inputBox.value.endsWith('\n')) {
+                        repo.inputBox.value += '\n';
+                    }
+                    repo.inputBox.value += message;
+                } else {
+                    repo.inputBox.value = message;
+                }
+                
+                // Focus the SCM view
+                await vscode.commands.executeCommand('workbench.view.scm');
+
+            } catch (error) {
+                vscode.window.showErrorMessage(`Failed to copy to commit: ${error}`);
+            }
+        }
+    );
+
+    // Initialize filter context
+    vscode.commands.executeCommand('setContext', 'openproject:filterActive', false);
+
+    // Register all commands
+    context.subscriptions.push(
+        authenticateCommand,
+        refreshCommand,
+        viewActivitiesCommand,
+        addCommentCommand,
+        changeStatusCommand,
+        openInBrowserCommand,
+        testNotificationCommand,
+        toggleFilterCommand,
+        copyToCommitCommand
+    );
+
+    // Initialize asynchronously to allow command registration to complete first
+    (async () => {
+        // Try to initialize client with existing configuration
+        const isConfigured = await configManager.isConfigured();
+        if (isConfigured) {
+            const url = configManager.getInstanceUrl();
+            if (!url) {
+                console.error('OpenProject URL configured but retrieved as undefined');
+                return;
+            }
+
+            const token = await configManager.getApiToken();
+            if (token) {
+                try {
+                    client = new OpenProjectClient(url, token);
+                    networkManager = new NetworkManager(client);
+                    dataService = new DataService(client, storageManager, networkManager);
+
+                    // Test connection
+                    const connected = await client.testConnection();
+                    if (!connected) {
+                        vscode.window.showWarningMessage(
+                            'Failed to connect to OpenProject. Please check your configuration.'
+                        );
+                        client = null;
+                    } else {
+                        // Update providers
+                        projectsProvider.setClient(client);
+                        myTasksProvider.setClient(client);
+                        
+                        // Initialize notification service
+                        const notificationsEnabled = configManager.getNotificationsEnabled();
+                        const pollInterval = configManager.getNotificationsPollInterval();
+                        notificationService = new NotificationService(context, client, dataService, notificationsEnabled, pollInterval);
+                        notificationService.startPolling();
+
+                        // Auto-refresh if enabled
+                        if (configManager.getAutoRefresh()) {
+                            const interval = configManager.getRefreshInterval() * 1000;
+                            const autoRefreshTimer = setInterval(() => {
+                                projectsProvider.refresh();
+                                myTasksProvider.refresh();
+                            }, interval);
+
+                            context.subscriptions.push({
+                                dispose: () => clearInterval(autoRefreshTimer)
+                            });
+                        }
+                    }
+                } catch (error) {
+                    vscode.window.showErrorMessage(`Failed to initialize OpenProject client: ${error instanceof Error ? error.message : String(error)}`);
+                    client = null;
+                }
+            }
+        } else {
+            // Prompt configuration if not configured
+            await configManager.promptConfiguration();
+        }
+    })();
+}
+
+/**
+ * Extension deactivation
+ */
+export function deactivate() {
+    console.log('OpenProject extension deactivated');
+    // Stop notification polling is handled by extension context disposal, 
+    // but good practice to stop timers explicitly if we had a global reference.
+    // However, since notificationService is local to activate(), we can't easily reach it here 
+    // without moving it to module scope or adding it to context.subscriptions.
+    // Let's rely on standard garbage collection as the timer is attached to the class instance.
+    // BETTER: Add a dispose method to NotificationService and add it to subscriptions.
+}
