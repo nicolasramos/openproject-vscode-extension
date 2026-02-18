@@ -2,13 +2,13 @@
 .vscode-test/**
 src/**
 .gitignore
-.vscodeignore
-.eslintrc.json
-tsconfig.json
-package-lock.json
+.yarnrc
+vsc-extension-quickstart.md
+**/tsconfig.json
+**/.eslintrc.json
 **/*.map
 **/*.ts
-
-# Keep README and CHANGELOG for Marketplace!
-!README.md
-!CHANGELOG.md
+.editorconfig
+.prettierrc
+README.md
+CHANGELOG.md

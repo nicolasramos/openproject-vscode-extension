@@ -1,0 +1,22 @@
+{
+    "openproject.explorer.title": "OpenProject",
+    "openproject.projects.view.name": "Projets",
+    "openproject.myTasks.view.name": "Mes Tâches",
+    "config.instanceUrl.description": "URL de votre instance OpenProject (ex: https://votre-instance.openproject.com)",
+    "config.autoRefresh.description": "Actualiser automatiquement les lots de travaux",
+    "config.refreshInterval.description": "Intervalle d'actualisation automatique en secondes",
+    "config.notifications.enabled.description": "Activer les notifications de bureau pour les mises à jour des tâches",
+    "config.notifications.pollInterval.description": "Intervalle de vérification des notifications en secondes (minimum 60)",
+    "config.gitCommitMessageFormat.description": "Format du message de commit Git. Variables: {id}, {subject}, {type}",
+    "config.commentTemplates.description": "Modèles de commentaires prédéfinis pour réponses rapides",
+    "command.authenticate.title": "OpenProject: S'authentifier",
+    "command.refresh.title": "OpenProject: Actualiser",
+    "command.viewActivities.title": "OpenProject: Voir Activités",
+    "command.addComment.title": "OpenProject: Ajouter Commentaire",
+    "command.changeStatus.title": "OpenProject: Changer Statut",
+    "command.openInBrowser.title": "OpenProject: Ouvrir dans le Navigateur",
+    "command.testNotification.title": "OpenProject: Debug: Tester Notification",
+    "command.toggleFilter.title": "OpenProject: Basculer Filtre Mes Tâches",
+    "command.copyToCommit.title": "OpenProject: Copier dans le Message de Commit",
+    "command.logTime.title": "OpenProject: Enregistrer le Temps"
+}

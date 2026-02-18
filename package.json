@@ -2,7 +2,7 @@
     "name": "openproject-vscode",
     "displayName": "OpenProject Integration",
     "description": "View and manage OpenProject work packages directly from VS Code",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "publisher": "nicolasramos",
     "icon": "resources/icon.png",
     "repository": {
@@ -40,32 +40,32 @@
                 "openproject.instanceUrl": {
                     "type": "string",
                     "default": "",
-                    "description": "URL of your OpenProject instance (e.g., https://your-instance.openproject.com)"
+                    "description": "%config.instanceUrl.description%"
                 },
                 "openproject.autoRefresh": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Automatically refresh work packages"
+                    "description": "%config.autoRefresh.description%"
                 },
                 "openproject.refreshInterval": {
                     "type": "number",
                     "default": 300,
-                    "description": "Auto-refresh interval in seconds"
+                    "description": "%config.refreshInterval.description%"
                 },
                 "openproject.notifications.enabled": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Enable desktop notifications for work package updates"
+                    "description": "%config.notifications.enabled.description%"
                 },
                 "openproject.notifications.pollInterval": {
                     "type": "number",
                     "default": 300,
-                    "description": "Notification check interval in seconds (minimum 60)"
+                    "description": "%config.notifications.pollInterval.description%"
                 },
                 "openproject.gitCommitMessageFormat": {
                     "type": "string",
                     "default": "Refs #{id}: {subject}",
-                    "description": "Format for Git commit message. Variables: {id}, {subject}, {type}"
+                    "description": "%config.gitCommitMessageFormat.description%"
                 },
                 "openproject.commentTemplates": {
                     "type": "array",
@@ -79,7 +79,7 @@
                     "items": {
                         "type": "string"
                     },
-                    "description": "Predefined comment templates for quick replies"
+                    "description": "%config.commentTemplates.description%"
                 }
             }
         },
@@ -96,52 +96,52 @@
             "openproject-explorer": [
                 {
                     "id": "openproject.projects",
-                    "name": "Projects"
+                    "name": "%openproject.projects.view.name%"
                 },
                 {
                     "id": "openproject.myTasks",
-                    "name": "My Tasks"
+                    "name": "%openproject.myTasks.view.name%"
                 }
             ]
         },
         "commands": [
             {
                 "command": "openproject.authenticate",
-                "title": "OpenProject: Authenticate"
+                "title": "%command.authenticate.title%"
             },
             {
                 "command": "openproject.refresh",
-                "title": "OpenProject: Refresh",
+                "title": "%command.refresh.title%",
                 "icon": "$(refresh)"
             },
             {
                 "command": "openproject.viewActivities",
-                "title": "OpenProject: View Activities"
+                "title": "%command.viewActivities.title%"
             },
             {
                 "command": "openproject.addComment",
-                "title": "OpenProject: Add Comment"
+                "title": "%command.addComment.title%"
             },
             {
                 "command": "openproject.changeStatus",
-                "title": "OpenProject: Change Status"
+                "title": "%command.changeStatus.title%"
             },
             {
                 "command": "openproject.openInBrowser",
-                "title": "OpenProject: Open in Browser"
+                "title": "%command.openInBrowser.title%"
             },
             {
                 "command": "openproject.testNotification",
-                "title": "OpenProject: Debug: Test Notification"
+                "title": "%command.testNotification.title%"
             },
             {
                 "command": "openproject.toggleFilter",
-                "title": "OpenProject: Toggle My Tasks Filter",
+                "title": "%command.toggleFilter.title%",
                 "icon": "$(filter)"
             },
             {
                 "command": "openproject.copyToCommit",
-                "title": "OpenProject: Copy to Commit Message"
+                "title": "%command.copyToCommit.title%"
             }
         ],
         "menus": {

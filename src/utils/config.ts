@@ -115,16 +115,16 @@ export class ConfigurationManager {
      */
     async promptConfiguration(): Promise<void> {
         const configure = await vscode.window.showInformationMessage(
-            '👋 Welcome to OpenProject Integration! To get started, you need to configure your OpenProject instance.',
-            'Configure Now',
-            'Later'
+            vscode.l10n.t('👋 Welcome to OpenProject Integration! To get started, you need to configure your OpenProject instance.'),
+            vscode.l10n.t('Configure Now'),
+            vscode.l10n.t('Later')
         );
 
         if (configure === 'Configure Now') {
             await this.configureExtension();
         } else {
             vscode.window.showInformationMessage(
-                'You can configure OpenProject later using the "OpenProject: Authenticate" command.'
+                vscode.l10n.t('You can configure OpenProject later using the "OpenProject: Authenticate" command.')
             );
         }
     }
@@ -135,17 +135,17 @@ export class ConfigurationManager {
     async configureExtension(): Promise<boolean> {
         // Step 1: Get OpenProject URL
         const url = await vscode.window.showInputBox({
-            prompt: 'Enter your OpenProject URL',
-            placeHolder: 'https://your-instance.openproject.com',
+            prompt: vscode.l10n.t('Enter your OpenProject URL'),
+            placeHolder: vscode.l10n.t('https://your-instance.openproject.com'),
             validateInput: (value) => {
                 if (!value || value.trim() === '') {
-                    return 'URL cannot be empty';
+                    return vscode.l10n.t('URL cannot be empty');
                 }
                 try {
                     new URL(value);
                     return null;
                 } catch {
-                    return 'Please enter a valid URL';
+                    return vscode.l10n.t('Please enter a valid URL');
                 }
             }
         });
@@ -162,19 +162,19 @@ export class ConfigurationManager {
             '2. Click your avatar → My Account → Access tokens\n' +
             '3. Create a new API token\n' +
             '4. Copy the token',
-            'I have my token',
-            'Open OpenProject'
+            vscode.l10n.t('I have my token'),
+            vscode.l10n.t('Open OpenProject')
         );
 
         if (getToken === 'Open OpenProject') {
             vscode.env.openExternal(vscode.Uri.parse(url));
             // Ask again after opening
             const retry = await vscode.window.showInformationMessage(
-                'After getting your token, click "Continue" to proceed.',
-                'Continue',
-                'Cancel'
+                vscode.l10n.t('After getting your token, click "Continue" to proceed.'),
+                vscode.l10n.t('Continue'),
+                vscode.l10n.t('Cancel')
             );
-            if (retry !== 'Continue') {
+            if (retry !== vscode.l10n.t('Continue')) {
                 return false;
             }
         } else if (!getToken) {
@@ -183,12 +183,12 @@ export class ConfigurationManager {
 
         // Step 2: Get API token
         const token = await vscode.window.showInputBox({
-            prompt: 'Enter your OpenProject API token',
-            placeHolder: 'Your API token (will be stored securely)',
+            prompt: vscode.l10n.t('Enter your OpenProject API token'),
+            placeHolder: vscode.l10n.t('Your API token (will be stored securely)'),
             password: true,
             validateInput: (value) => {
                 if (!value || value.trim() === '') {
-                    return 'Token cannot be empty';
+                    return vscode.l10n.t('Token cannot be empty');
                 }
                 return null;
             }
@@ -202,7 +202,7 @@ export class ConfigurationManager {
         await this.setInstanceUrl(url);
         await this.setApiToken(token);
 
-        vscode.window.showInformationMessage('OpenProject configuration saved successfully!');
+        vscode.window.showInformationMessage(vscode.l10n.t('OpenProject configuration saved successfully!'));
         return true;
     }
 }

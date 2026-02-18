@@ -1,0 +1,22 @@
+{
+    "openproject.explorer.title": "OpenProject",
+    "openproject.projects.view.name": "Projekte",
+    "openproject.myTasks.view.name": "Meine Aufgaben",
+    "config.instanceUrl.description": "URL Ihrer OpenProject-Instanz (z.B. https://ihre-instanz.openproject.com)",
+    "config.autoRefresh.description": "Arbeitspakete automatisch aktualisieren",
+    "config.refreshInterval.description": "Intervall für automatische Aktualisierung in Sekunden",
+    "config.notifications.enabled.description": "Desktop-Benachrichtigungen für Aufgabenaktualisierungen aktivieren",
+    "config.notifications.pollInterval.description": "Intervall für Benachrichtigungsprüfung in Sekunden (mindestens 60)",
+    "config.gitCommitMessageFormat.description": "Format für Git-Commit-Nachricht. Variablen: {id}, {subject}, {type}",
+    "config.commentTemplates.description": "Vordefinierte Kommentarvorlagen für schnelle Antworten",
+    "command.authenticate.title": "OpenProject: Authentifizieren",
+    "command.refresh.title": "OpenProject: Aktualisieren",
+    "command.viewActivities.title": "OpenProject: Aktivitäten anzeigen",
+    "command.addComment.title": "OpenProject: Kommentar hinzufügen",
+    "command.changeStatus.title": "OpenProject: Status ändern",
+    "command.openInBrowser.title": "OpenProject: Im Browser öffnen",
+    "command.testNotification.title": "OpenProject: Debug: Benachrichtigung testen",
+    "command.toggleFilter.title": "OpenProject: Filter „Meine Aufgaben“ umschalten",
+    "command.copyToCommit.title": "OpenProject: In Commit-Nachricht kopieren",
+    "command.logTime.title": "OpenProject: Zeit erfassen"
+}

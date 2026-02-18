@@ -29,14 +29,14 @@ export class OpenProjectTreeItem extends vscode.TreeItem {
     private getTooltip(): string {
         if (this.itemType === 'project' && this.data) {
             const project = this.data as Project;
-            return `Project: ${project.name}\nIdentifier: ${project.identifier}`;
+            return vscode.l10n.t('Project: {0}\nIdentifier: {1}', project.name, project.identifier);
         }
 
         if (this.itemType === 'workPackage' && this.data) {
             const wp = this.data as WorkPackage;
-            const status = wp._embedded?.status?.name || 'Unknown';
-            const type = wp._embedded?.type?.name || 'Task';
-            return `${type} #${wp.id}\nStatus: ${status}\n\n${wp.subject}`;
+            const status = wp._embedded?.status?.name || vscode.l10n.t('Unknown');
+            const type = wp._embedded?.type?.name || vscode.l10n.t('Task');
+            return vscode.l10n.t('{0} #{1}\nStatus: {2}\n\n{3}', type, wp.id, status, wp.subject);
         }
 
         return this.label;
@@ -135,13 +135,13 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
         if (!this.client) {
             return [
                 new OpenProjectTreeItem(
-                    'Not configured. Click to configure.',
+                    vscode.l10n.t('Not configured. Click to configure.'),
                     'error',
                     vscode.TreeItemCollapsibleState.None,
                     undefined,
                     {
                         command: 'openproject.authenticate',
-                        title: 'Configure OpenProject'
+                        title: vscode.l10n.t('Configure OpenProject')
                     }
                 )
             ];
@@ -157,7 +157,7 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
                 if (this.projects.length === 0) {
                     return [
                         new OpenProjectTreeItem(
-                            'No projects found',
+                            vscode.l10n.t('No projects found'),
                             'error',
                             vscode.TreeItemCollapsibleState.None
                         )
@@ -189,7 +189,7 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
                 if (workPackages.length === 0) {
                     return [
                         new OpenProjectTreeItem(
-                            this.filterMyTasks ? 'No tasks assigned to you' : 'No work packages',
+                            this.filterMyTasks ? vscode.l10n.t('No tasks assigned to you') : vscode.l10n.t('No work packages'),
                             'error',
                             vscode.TreeItemCollapsibleState.None
                         )
@@ -204,7 +204,7 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
                         wp,
                         {
                             command: 'openproject.viewActivities',
-                            title: 'View Activities',
+                            title: vscode.l10n.t('View Activities'),
                             arguments: [wp]
                         }
                     )
@@ -216,7 +216,7 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
             console.error('Error loading tree data:', error);
             return [
                 new OpenProjectTreeItem(
-                    `Error: ${error instanceof Error ? error.message : 'Unknown error'}`,
+                    vscode.l10n.t('Error: {0}', error instanceof Error ? error.message : 'Unknown error'),
                     'error',
                     vscode.TreeItemCollapsibleState.None
                 )
@@ -268,13 +268,13 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
         if (!this.client) {
             return [
                 new OpenProjectTreeItem(
-                    'Not configured. Click to configure.',
+                    vscode.l10n.t('Not configured. Click to configure.'),
                     'error',
                     vscode.TreeItemCollapsibleState.None,
                     undefined,
                     {
                         command: 'openproject.authenticate',
-                        title: 'Configure OpenProject'
+                        title: vscode.l10n.t('Configure OpenProject')
                     }
                 )
             ];
@@ -293,7 +293,7 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
             if (this.workPackages.length === 0) {
                 return [
                     new OpenProjectTreeItem(
-                        'No tasks assigned to you',
+                        vscode.l10n.t('No tasks assigned to you'),
                         'error',
                         vscode.TreeItemCollapsibleState.None
                     )
@@ -308,7 +308,7 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
                     wp,
                     {
                         command: 'openproject.viewActivities',
-                        title: 'View Activities',
+                        title: vscode.l10n.t('View Activities'),
                         arguments: [wp]
                     }
                 )
@@ -317,7 +317,7 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
             console.error('Error loading my tasks:', error);
             return [
                 new OpenProjectTreeItem(
-                    `Error: ${error instanceof Error ? error.message : 'Unknown error'}`,
+                    vscode.l10n.t('Error: {0}', error instanceof Error ? error.message : 'Unknown error'),
                     'error',
                     vscode.TreeItemCollapsibleState.None
                 )

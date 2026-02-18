@@ -1,0 +1,65 @@
+version: "3.7"
+
+services:
+  db:
+    image: postgres:13
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: openproject
+      POSTGRES_DB: openproject
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - openproject
+
+  cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks:
+      - openproject
+
+  web:
+    image: openproject/openproject:14
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    environment:
+      # Database configuration
+      DATABASE_URL: "postgres://postgres:openproject@db/openproject?pool=20&encoding=unicode&reconnect=true"
+
+      # Redis cache configuration
+      OPENPROJECT_CACHE__REDIS__URL: "redis://cache:6379"
+
+      # Rails configuration
+      RAILS_CACHE_STORE: "redis"
+      OPENPROJECT_RAILS__RELATIVE__URL__ROOT: ""
+
+      # Email configuration (disabled for local testing)
+      EMAIL_DELIVERY_METHOD: "smtp"
+      SMTP_ADDRESS: "localhost"
+      SMTP_PORT: "587"
+      SMTP_ENABLE_STARTTLS_AUTO: "true"
+
+      # Default admin credentials
+      # Username: admin
+      # Password: admin
+      OPENPROJECT_SEED_ADMIN_USER_NAME: "admin"
+      OPENPROJECT_SEED_ADMIN_USER_PASSWORD: "admin"
+
+    volumes:
+      - opdata:/var/openproject/assets
+
+    depends_on:
+      - db
+      - cache
+
+    networks:
+      - openproject
+
+networks:
+  openproject:
+    driver: bridge
+
+volumes:
+  pgdata:
+  opdata:

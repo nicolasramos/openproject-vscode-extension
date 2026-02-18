@@ -1,25 +1,5 @@
-# Deubgging / JavaScript
-node_modules/
-out/
-dist/
-*.js.map
-
-# VS Code
-.vscode-test/
+node_modules
+out
+.vscode-test
 *.vsix
-
-# Environment / OS
 .DS_Store
-.env
-.env.*
-Thumbs.db
-*.log
-
-# Build / IDE
-.cache/
-.eslintcache
-.tsbuildinfo
-
-# Docker (if you decide to add it back)
-*.db
-docker/data/
