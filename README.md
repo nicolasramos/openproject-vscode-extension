@@ -22,6 +22,7 @@ Visual Studio Code extension to view and manage OpenProject work packages direct
 - 🌐 **Offline Mode**: Work without internet. Changes are queued and synced automatically.
 - 🔗 **Browser Integration**: Open work packages directly in OpenProject.
 - 🔄 **Auto-refresh**: Automatic data update (configurable).
+- 🌍 **Multilingual Support**: Fully localized in English, Spanish, Portuguese, French, Italian, and German.
 
 ## 📦 Installation
 

@@ -2,7 +2,7 @@
     "name": "openproject-vscode",
     "displayName": "OpenProject Integration",
     "description": "View and manage OpenProject work packages directly from VS Code",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "publisher": "nicolasramos",
     "icon": "resources/icon.png",
     "repository": {
