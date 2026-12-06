@@ -6,6 +6,7 @@ export class NetworkManager {
     private _onStatusChange = new vscode.EventEmitter<boolean>();
     public readonly onStatusChange = this._onStatusChange.event;
     private checkInterval: NodeJS.Timeout | undefined;
+    private disposed = false;
 
     constructor(private client: OpenProjectClient) {
         this.startMonitoring();
@@ -24,6 +25,9 @@ export class NetworkManager {
 
     async check() {
         const online = await this.client.checkConnection();
+        if (this.disposed) {
+            return;
+        }
         if (this._isOnline !== online) {
             this._isOnline = online;
             this._onStatusChange.fire(online);
@@ -36,8 +40,10 @@ export class NetworkManager {
     }
 
     dispose() {
+        this.disposed = true;
         if (this.checkInterval) {
             clearInterval(this.checkInterval);
+            this.checkInterval = undefined;
         }
         this._onStatusChange.dispose();
     }

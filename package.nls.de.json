@@ -10,6 +10,10 @@
     "config.gitCommitMessageFormat.description": "Format für Git-Commit-Nachricht. Variablen: {id}, {subject}, {type}",
     "config.commentTemplates.description": "Vordefinierte Kommentarvorlagen für schnelle Antworten",
     "command.authenticate.title": "OpenProject: Authentifizieren",
+    "command.addWorkspace.title": "OpenProject: Add Workspace",
+    "command.switchWorkspace.title": "OpenProject: Switch Workspace",
+    "command.renameWorkspace.title": "OpenProject: Rename Workspace",
+    "command.removeWorkspace.title": "OpenProject: Remove Workspace",
     "command.refresh.title": "OpenProject: Aktualisieren",
     "command.viewActivities.title": "OpenProject: Aktivitäten anzeigen",
     "command.addComment.title": "OpenProject: Kommentar hinzufügen",
@@ -17,6 +21,8 @@
     "command.openInBrowser.title": "OpenProject: Im Browser öffnen",
     "command.testNotification.title": "OpenProject: Debug: Benachrichtigung testen",
     "command.toggleFilter.title": "OpenProject: Filter „Meine Aufgaben“ umschalten",
+    "command.filterByStatus.title": "OpenProject: Filter by Status",
+    "command.loadMore.title": "OpenProject: Load More",
     "command.copyToCommit.title": "OpenProject: In Commit-Nachricht kopieren",
     "command.logTime.title": "OpenProject: Zeit erfassen"
 }

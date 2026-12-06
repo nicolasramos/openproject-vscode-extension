@@ -110,6 +110,22 @@
                 "title": "%command.authenticate.title%"
             },
             {
+                "command": "openproject.addWorkspace",
+                "title": "%command.addWorkspace.title%"
+            },
+            {
+                "command": "openproject.switchWorkspace",
+                "title": "%command.switchWorkspace.title%"
+            },
+            {
+                "command": "openproject.renameWorkspace",
+                "title": "%command.renameWorkspace.title%"
+            },
+            {
+                "command": "openproject.removeWorkspace",
+                "title": "%command.removeWorkspace.title%"
+            },
+            {
                 "command": "openproject.refresh",
                 "title": "%command.refresh.title%",
                 "icon": "$(refresh)"
@@ -140,6 +156,15 @@
                 "icon": "$(filter)"
             },
             {
+                "command": "openproject.filterByStatus",
+                "title": "%command.filterByStatus.title%",
+                "icon": "$(list-filter)"
+            },
+            {
+                "command": "openproject.loadMore",
+                "title": "%command.loadMore.title%"
+            },
+            {
                 "command": "openproject.copyToCommit",
                 "title": "%command.copyToCommit.title%"
             }
@@ -162,6 +187,18 @@
                     "when": "view == openproject.projects && openproject:filterActive",
                     "group": "navigation",
                     "icon": "$(filter-filled)"
+                },
+                {
+                    "command": "openproject.filterByStatus",
+                    "when": "view == openproject.projects || view == openproject.myTasks",
+                    "group": "navigation",
+                    "icon": "$(list-filter)"
+                }
+            ],
+            "commandPalette": [
+                {
+                    "command": "openproject.loadMore",
+                    "when": "false"
                 }
             ],
             "view/item/context": [

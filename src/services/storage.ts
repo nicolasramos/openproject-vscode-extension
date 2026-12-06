@@ -1,8 +1,10 @@
 import * as vscode from 'vscode';
-import { WorkPackage, Project, Status, User, Activity } from '../api/types';
+import { WorkPackage, Project, Status, User } from '../api/types';
 
 /**
- * Stores local state for offline capabilities
+ * Stores local state for offline capabilities.
+ * Every key is prefixed with the workspace id so work-package ids from two
+ * OpenProject instances cannot overwrite each other.
  */
 export class StorageManager {
     private static readonly KEYS = {
@@ -14,16 +16,42 @@ export class StorageManager {
         LAST_SYNC: 'meta.lastSync'
     };
 
-    constructor(private context: vscode.ExtensionContext) {}
+    constructor(
+        private context: vscode.ExtensionContext,
+        private readonly workspaceId: string
+    ) {}
+
+    static workspaceKey(workspaceId: string, base: string): string {
+        return `openproject.ws.${workspaceId}.${base}`;
+    }
+
+    /**
+     * Move the unprefixed cache and offline queue onto a workspace.
+     * Used once, when the legacy single instance becomes the Default workspace.
+     */
+    static async adoptLegacyCache(context: vscode.ExtensionContext, workspaceId: string): Promise<void> {
+        for (const base of Object.values(StorageManager.KEYS)) {
+            const value = context.globalState.get(base);
+            if (value === undefined) {
+                continue;
+            }
+            await context.globalState.update(StorageManager.workspaceKey(workspaceId, base), value);
+            await context.globalState.update(base, undefined);
+        }
+    }
 
     // --- Generic Getters/Setters ---
 
-    private get<T>(key: string, defaultValue: T): T {
-        return this.context.globalState.get<T>(key, defaultValue);
+    private storageKey(base: string): string {
+        return StorageManager.workspaceKey(this.workspaceId, base);
     }
 
-    private async set(key: string, value: any): Promise<void> {
-        await this.context.globalState.update(key, value);
+    private get<T>(base: string, defaultValue: T): T {
+        return this.context.globalState.get<T>(this.storageKey(base), defaultValue);
+    }
+
+    private async set(base: string, value: unknown): Promise<void> {
+        await this.context.globalState.update(this.storageKey(base), value);
     }
 
     // --- Work Packages ---
@@ -32,18 +60,18 @@ export class StorageManager {
      * Cache work packages (map by ID)
      */
     async cacheWorkPackages(wps: WorkPackage[]): Promise<void> {
-        const currentCache = this.context.globalState.get<Record<number, WorkPackage>>(StorageManager.KEYS.WORK_PACKAGES, {}) || {};
+        const currentCache = this.get<Record<number, WorkPackage>>(StorageManager.KEYS.WORK_PACKAGES, {}) || {};
         wps.forEach(wp => {
             currentCache[wp.id] = wp;
         });
-        await this.context.globalState.update(StorageManager.KEYS.WORK_PACKAGES, currentCache);
+        await this.set(StorageManager.KEYS.WORK_PACKAGES, currentCache);
     }
 
     /**
      * Get a specific work package from cache
      */
     getWorkPackage(id: number): WorkPackage | undefined {
-        const cache = this.context.globalState.get<Record<number, WorkPackage>>(StorageManager.KEYS.WORK_PACKAGES, {}) || {};
+        const cache = this.get<Record<number, WorkPackage>>(StorageManager.KEYS.WORK_PACKAGES, {}) || {};
         return cache[id];
     }
 
@@ -51,44 +79,44 @@ export class StorageManager {
      * Get all cached work packages
      */
     getAllWorkPackages(): WorkPackage[] {
-        const cache = this.context.globalState.get<Record<number, WorkPackage>>(StorageManager.KEYS.WORK_PACKAGES, {}) || {};
+        const cache = this.get<Record<number, WorkPackage>>(StorageManager.KEYS.WORK_PACKAGES, {}) || {};
         return Object.values(cache);
     }
 
     async updateWorkPackage(wp: WorkPackage): Promise<void> {
-        const cache = this.context.globalState.get<Record<number, WorkPackage>>(StorageManager.KEYS.WORK_PACKAGES, {});
+        const cache = this.get<Record<number, WorkPackage>>(StorageManager.KEYS.WORK_PACKAGES, {});
         cache[wp.id] = wp;
-        await this.context.globalState.update(StorageManager.KEYS.WORK_PACKAGES, cache);
+        await this.set(StorageManager.KEYS.WORK_PACKAGES, cache);
     }
 
     // --- Projects ---
 
     async cacheProjects(projects: Project[]): Promise<void> {
-        await this.context.globalState.update(StorageManager.KEYS.PROJECTS, projects);
+        await this.set(StorageManager.KEYS.PROJECTS, projects);
     }
 
     getProjects(): Project[] {
-        return this.context.globalState.get<Project[]>(StorageManager.KEYS.PROJECTS, []);
+        return this.get<Project[]>(StorageManager.KEYS.PROJECTS, []);
     }
 
     // --- Statuses ---
 
     async cacheStatuses(statuses: Status[]): Promise<void> {
-        await this.context.globalState.update(StorageManager.KEYS.STATUSES, statuses);
+        await this.set(StorageManager.KEYS.STATUSES, statuses);
     }
 
     getStatuses(): Status[] {
-        return this.context.globalState.get<Status[]>(StorageManager.KEYS.STATUSES, []);
+        return this.get<Status[]>(StorageManager.KEYS.STATUSES, []);
     }
 
     // --- Users ---
 
     async cacheUsers(users: User[]): Promise<void> {
-        await this.context.globalState.update(StorageManager.KEYS.USERS, users);
+        await this.set(StorageManager.KEYS.USERS, users);
     }
 
     getUsers(): User[] {
-        return this.context.globalState.get<User[]>(StorageManager.KEYS.USERS, []);
+        return this.get<User[]>(StorageManager.KEYS.USERS, []);
     }
 
     // --- Pending Actions (Queue) ---
@@ -110,18 +138,18 @@ export class StorageManager {
     }
 
     // --- Metadata ---
-    
+
     async updateLastSync(): Promise<void> {
         await this.set(StorageManager.KEYS.LAST_SYNC, Date.now());
     }
 
     getLastSync(): number | undefined {
-        return this.context.globalState.get<number>(StorageManager.KEYS.LAST_SYNC);
+        return this.get<number | undefined>(StorageManager.KEYS.LAST_SYNC, undefined);
     }
 }
 
 export interface PendingAction {
-    id: string; 
+    id: string;
     type: 'create_wp' | 'update_wp' | 'add_comment' | 'change_status';
     targetId?: number; // WP ID
     payload: any;

@@ -1,11 +1,47 @@
 import * as vscode from 'vscode';
-import { WorkPackage, Project } from '../api/types';
-import { OpenProjectClient } from '../api/client';
+import { WorkPackage, Project, PagedResult } from '../api/types';
+import { OpenProjectClient, DEFAULT_PAGE_SIZE } from '../api/client';
+import {
+    WorkPackageListPreferences,
+    buildWorkPackageFilters
+} from './listPreferences';
 
 /**
  * Tree item types
  */
-export type TreeItemType = 'project' | 'workPackage' | 'loading' | 'error';
+export type TreeItemType = 'project' | 'workPackage' | 'loading' | 'error' | 'loadMore';
+
+/** Argument passed by a Load more tree item. */
+export type LoadMoreScope =
+    | { kind: 'projects' }
+    | { kind: 'projectWorkPackages'; projectId: number }
+    | { kind: 'myTasks' };
+
+interface LoadedPage<T> {
+    items: T[];
+    total: number;
+    page: number;
+    pageSize: number;
+    hasMore: boolean;
+}
+
+/**
+ * Append a fetched page. `offset` on the result is the 1-based page number.
+ * A short or empty page ends the list even if the server still reports a remainder.
+ */
+function toLoadedPage<T>(previous: LoadedPage<T> | undefined, result: PagedResult<T>): LoadedPage<T> {
+    const continuing = !!previous && result.offset === previous.page + 1;
+    const items = continuing ? previous.items.concat(result.elements) : result.elements;
+    const hasMore = result.elements.length > 0 && items.length < result.total && result.hasMore;
+
+    return {
+        items,
+        total: result.total,
+        page: result.offset,
+        pageSize: result.pageSize,
+        hasMore
+    };
+}
 
 /**
  * Custom tree item for OpenProject entities
@@ -55,6 +91,8 @@ export class OpenProjectTreeItem extends vscode.TreeItem {
             }
             case 'loading':
                 return new vscode.ThemeIcon('loading~spin');
+            case 'loadMore':
+                return new vscode.ThemeIcon('ellipsis');
             case 'error':
                 return new vscode.ThemeIcon('error');
             default:
@@ -80,28 +118,21 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
     readonly onDidChangeTreeData: vscode.Event<OpenProjectTreeItem | undefined | null> =
         this._onDidChangeTreeData.event;
 
-    private projects: Project[] = [];
-    private workPackagesByProject: Map<number, WorkPackage[]> = new Map();
-    private filterMyTasks: boolean = false;
+    private readonly _onDidChangeDescription = new vscode.EventEmitter<string>();
+    readonly onDidChangeDescription: vscode.Event<string> = this._onDidChangeDescription.event;
 
-    constructor(private client: OpenProjectClient | null) { }
+    private projectPage: LoadedPage<Project> | undefined;
+    private projectRequest: Promise<LoadedPage<Project> | undefined> | undefined;
+    private workPackagesByProject: Map<number, LoadedPage<WorkPackage>> = new Map();
+    private workPackageRequests: Map<number, Promise<LoadedPage<WorkPackage> | undefined>> = new Map();
+    private loadingMoreProjects = false;
+    private generation = 0;
 
-    /**
-     * Toggle "Assigned to me" filter
-     */
-    toggleFilter(): boolean {
-        this.filterMyTasks = !this.filterMyTasks;
-        // Clear filtered cache and refresh
-        this.workPackagesByProject.clear();
-        this._onDidChangeTreeData.fire(undefined);
-        return this.filterMyTasks;
-    }
-
-    /**
-     * Get current filter state
-     */
-    isFiltered(): boolean {
-        return this.filterMyTasks;
+    constructor(
+        private client: OpenProjectClient | null,
+        private readonly preferences: WorkPackageListPreferences
+    ) {
+        this.preferences.onDidChange(() => this.refresh());
     }
 
     /**
@@ -113,12 +144,24 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
     }
 
     /**
-     * Refresh the tree view
+     * Refresh the tree view. Drops loaded pages so the next read starts at page 1.
      */
     refresh(): void {
-        this.projects = [];
+        this.generation++;
+        this.projectPage = undefined;
+        this.projectRequest = undefined;
         this.workPackagesByProject.clear();
+        this.workPackageRequests.clear();
+        this.loadingMoreProjects = false;
+        this.publishDescription();
         this._onDidChangeTreeData.fire(undefined);
+    }
+
+    getViewDescription(): string {
+        if (!this.projectPage) {
+            return this.preferences.describeProjects();
+        }
+        return this.preferences.describeProjects(this.projectPage.items.length, this.projectPage.total);
     }
 
     /**
@@ -126,6 +169,23 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
      */
     getTreeItem(element: OpenProjectTreeItem): vscode.TreeItem {
         return element;
+    }
+
+    /**
+     * Fetch the next page for the projects list or for one project's work packages.
+     * Does not walk pages on its own; one call loads one page.
+     */
+    async loadMore(scope: LoadMoreScope): Promise<void> {
+        if (!this.client) {
+            return;
+        }
+        if (scope.kind === 'projects') {
+            await this.loadMoreProjects();
+            return;
+        }
+        if (scope.kind === 'projectWorkPackages') {
+            await this.loadMoreProjectWorkPackages(scope.projectId);
+        }
     }
 
     /**
@@ -148,13 +208,9 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
         }
 
         try {
-            // Root level: show projects
             if (!element) {
-                if (this.projects.length === 0) {
-                    this.projects = await this.client.getProjects();
-                }
-
-                if (this.projects.length === 0) {
+                const page = await this.ensureProjects();
+                if (!page || page.items.length === 0) {
                     return [
                         new OpenProjectTreeItem(
                             vscode.l10n.t('No projects found'),
@@ -164,54 +220,49 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
                     ];
                 }
 
-                return this.projects.map(project =>
-                    new OpenProjectTreeItem(
-                        project.name,
-                        'project',
-                        vscode.TreeItemCollapsibleState.Collapsed,
-                        project
-                    )
-                );
+                const items = page.items.map(project => this.createProjectItem(project));
+                if (page.hasMore) {
+                    items.push(this.createLoadMoreItem(
+                        vscode.l10n.t('Load more ({0} of {1})', page.items.length, page.total),
+                        { kind: 'projects' },
+                        'load-more-projects'
+                    ));
+                }
+                return items;
             }
 
-            // Project level: show work packages
-            if (element.itemType === 'project' && element.data) {
-                const project = element.data as Project;
-
-                // Check cache first
-                if (!this.workPackagesByProject.has(project.id)) {
-                    const workPackages = await this.client.getProjectWorkPackages(project.id, this.filterMyTasks);
-                    this.workPackagesByProject.set(project.id, workPackages);
-                }
-
-                const workPackages = this.workPackagesByProject.get(project.id) || [];
-
-                if (workPackages.length === 0) {
-                    return [
-                        new OpenProjectTreeItem(
-                            this.filterMyTasks ? vscode.l10n.t('No tasks assigned to you') : vscode.l10n.t('No work packages'),
-                            'error',
-                            vscode.TreeItemCollapsibleState.None
-                        )
-                    ];
-                }
-
-                return workPackages.map(wp =>
-                    new OpenProjectTreeItem(
-                        wp.subject,
-                        'workPackage',
-                        vscode.TreeItemCollapsibleState.None,
-                        wp,
-                        {
-                            command: 'openproject.viewActivities',
-                            title: vscode.l10n.t('View Activities'),
-                            arguments: [wp]
-                        }
-                    )
-                );
+            if (element.itemType !== 'project' || !element.data) {
+                return [];
             }
 
-            return [];
+            const project = element.data as Project;
+            const page = await this.ensureProjectWorkPackages(project.id);
+            if (!page) {
+                return [];
+            }
+            element.description = vscode.l10n.t('{0} of {1}', page.items.length, page.total);
+
+            if (page.items.length === 0) {
+                return [
+                    new OpenProjectTreeItem(
+                        this.preferences.isAssignedToMe()
+                            ? vscode.l10n.t('No tasks assigned to you')
+                            : vscode.l10n.t('No work packages'),
+                        'error',
+                        vscode.TreeItemCollapsibleState.None
+                    )
+                ];
+            }
+
+            const items = page.items.map(wp => this.createWorkPackageItem(wp));
+            if (page.hasMore) {
+                items.push(this.createLoadMoreItem(
+                    vscode.l10n.t('Load more ({0} of {1})', page.items.length, page.total),
+                    { kind: 'projectWorkPackages', projectId: project.id },
+                    `load-more-project-${project.id}`
+                ));
+            }
+            return items;
         } catch (error) {
             console.error('Error loading tree data:', error);
             return [
@@ -221,6 +272,183 @@ export class ProjectsTreeDataProvider implements vscode.TreeDataProvider<OpenPro
                     vscode.TreeItemCollapsibleState.None
                 )
             ];
+        }
+    }
+
+    private createProjectItem(project: Project): OpenProjectTreeItem {
+        const item = new OpenProjectTreeItem(
+            project.name,
+            'project',
+            vscode.TreeItemCollapsibleState.Collapsed,
+            project
+        );
+        item.id = `project-${project.id}`;
+        const page = this.workPackagesByProject.get(project.id);
+        if (page) {
+            item.description = vscode.l10n.t('{0} of {1}', page.items.length, page.total);
+        }
+        return item;
+    }
+
+    private createWorkPackageItem(wp: WorkPackage): OpenProjectTreeItem {
+        const item = new OpenProjectTreeItem(
+            wp.subject,
+            'workPackage',
+            vscode.TreeItemCollapsibleState.None,
+            wp,
+            {
+                command: 'openproject.viewActivities',
+                title: vscode.l10n.t('View Activities'),
+                arguments: [wp]
+            }
+        );
+        item.id = `wp-${wp.id}`;
+        return item;
+    }
+
+    private createLoadMoreItem(label: string, scope: LoadMoreScope, id: string): OpenProjectTreeItem {
+        const item = new OpenProjectTreeItem(
+            label,
+            'loadMore',
+            vscode.TreeItemCollapsibleState.None,
+            undefined,
+            {
+                command: 'openproject.loadMore',
+                title: vscode.l10n.t('Load more'),
+                arguments: [scope]
+            }
+        );
+        item.id = id;
+        return item;
+    }
+
+    private publishDescription(): void {
+        this._onDidChangeDescription.fire(this.getViewDescription());
+    }
+
+    private ensureProjects(): Promise<LoadedPage<Project> | undefined> {
+        if (this.projectPage) {
+            return Promise.resolve(this.projectPage);
+        }
+        if (!this.projectRequest) {
+            const request = this.fetchProjects(1, undefined);
+            this.projectRequest = request;
+            void request.finally(() => {
+                if (this.projectRequest === request) {
+                    this.projectRequest = undefined;
+                }
+            });
+        }
+        return this.projectRequest;
+    }
+
+    private async fetchProjects(
+        offset: number,
+        previous: LoadedPage<Project> | undefined
+    ): Promise<LoadedPage<Project> | undefined> {
+        if (!this.client) {
+            return undefined;
+        }
+        const generation = this.generation;
+        const result = await this.client.getProjects({
+            pageSize: previous?.pageSize ?? DEFAULT_PAGE_SIZE,
+            offset
+        });
+        if (generation !== this.generation) {
+            return this.projectPage;
+        }
+        this.projectPage = toLoadedPage(previous, result);
+        this.publishDescription();
+        return this.projectPage;
+    }
+
+    private async loadMoreProjects(): Promise<void> {
+        const existing = this.projectPage;
+        if (!existing?.hasMore || this.projectRequest || this.loadingMoreProjects) {
+            return;
+        }
+        this.loadingMoreProjects = true;
+        try {
+            const page = await this.fetchProjects(existing.page + 1, existing);
+            if (page) {
+                this._onDidChangeTreeData.fire(undefined);
+            }
+        } catch (error) {
+            console.error('Error loading more projects:', error);
+            vscode.window.showErrorMessage(
+                vscode.l10n.t('Error: {0}', error instanceof Error ? error.message : 'Unknown error')
+            );
+        } finally {
+            this.loadingMoreProjects = false;
+        }
+    }
+
+    private ensureProjectWorkPackages(projectId: number): Promise<LoadedPage<WorkPackage> | undefined> {
+        const cached = this.workPackagesByProject.get(projectId);
+        if (cached) {
+            return Promise.resolve(cached);
+        }
+        const inflight = this.workPackageRequests.get(projectId);
+        if (inflight) {
+            return inflight;
+        }
+        const request = this.fetchProjectWorkPackages(projectId, 1, undefined);
+        this.workPackageRequests.set(projectId, request);
+        void request.finally(() => {
+            if (this.workPackageRequests.get(projectId) === request) {
+                this.workPackageRequests.delete(projectId);
+            }
+        });
+        return request;
+    }
+
+    private async fetchProjectWorkPackages(
+        projectId: number,
+        offset: number,
+        previous: LoadedPage<WorkPackage> | undefined
+    ): Promise<LoadedPage<WorkPackage> | undefined> {
+        if (!this.client) {
+            return undefined;
+        }
+        const generation = this.generation;
+        const result = await this.client.queryWorkPackages({
+            filters: buildWorkPackageFilters({
+                projectId,
+                assigneeMe: this.preferences.isAssignedToMe(),
+                status: this.preferences.getStatus()
+            }),
+            pageSize: previous?.pageSize ?? DEFAULT_PAGE_SIZE,
+            offset
+        });
+        if (generation !== this.generation) {
+            return this.workPackagesByProject.get(projectId);
+        }
+        const page = toLoadedPage(previous, result);
+        this.workPackagesByProject.set(projectId, page);
+        return page;
+    }
+
+    private async loadMoreProjectWorkPackages(projectId: number): Promise<void> {
+        const existing = this.workPackagesByProject.get(projectId);
+        if (!existing?.hasMore || this.workPackageRequests.has(projectId)) {
+            return;
+        }
+        const request = this.fetchProjectWorkPackages(projectId, existing.page + 1, existing);
+        this.workPackageRequests.set(projectId, request);
+        try {
+            const page = await request;
+            if (page) {
+                this._onDidChangeTreeData.fire(undefined);
+            }
+        } catch (error) {
+            console.error('Error loading more work packages:', error);
+            vscode.window.showErrorMessage(
+                vscode.l10n.t('Error: {0}', error instanceof Error ? error.message : 'Unknown error')
+            );
+        } finally {
+            if (this.workPackageRequests.get(projectId) === request) {
+                this.workPackageRequests.delete(projectId);
+            }
         }
     }
 }
@@ -234,9 +462,24 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
     readonly onDidChangeTreeData: vscode.Event<OpenProjectTreeItem | undefined | null> =
         this._onDidChangeTreeData.event;
 
-    private workPackages: WorkPackage[] = [];
+    private readonly _onDidChangeDescription = new vscode.EventEmitter<string>();
+    readonly onDidChangeDescription: vscode.Event<string> = this._onDidChangeDescription.event;
 
-    constructor(private client: OpenProjectClient | null) { }
+    private page: LoadedPage<WorkPackage> | undefined;
+    private pageRequest: Promise<LoadedPage<WorkPackage> | undefined> | undefined;
+    private loadingMore = false;
+    private generation = 0;
+
+    constructor(
+        private client: OpenProjectClient | null,
+        private readonly preferences: WorkPackageListPreferences
+    ) {
+        this.preferences.onDidChange(kind => {
+            if (kind === 'status') {
+                this.refresh();
+            }
+        });
+    }
 
     /**
      * Update the API client
@@ -247,11 +490,22 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
     }
 
     /**
-     * Refresh the tree view
+     * Refresh the tree view. Drops loaded pages so the next read starts at page 1.
      */
     refresh(): void {
-        this.workPackages = [];
+        this.generation++;
+        this.page = undefined;
+        this.pageRequest = undefined;
+        this.loadingMore = false;
+        this.publishDescription();
         this._onDidChangeTreeData.fire(undefined);
+    }
+
+    getViewDescription(): string {
+        if (!this.page) {
+            return this.preferences.describeMyTasks();
+        }
+        return this.preferences.describeMyTasks(this.page.items.length, this.page.total);
     }
 
     /**
@@ -259,6 +513,30 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
      */
     getTreeItem(element: OpenProjectTreeItem): vscode.TreeItem {
         return element;
+    }
+
+    /**
+     * Fetch the next page of tasks assigned to the current user.
+     */
+    async loadMore(): Promise<void> {
+        const existing = this.page;
+        if (!this.client || !existing?.hasMore || this.pageRequest || this.loadingMore) {
+            return;
+        }
+        this.loadingMore = true;
+        try {
+            const page = await this.fetchPage(existing.page + 1, existing);
+            if (page) {
+                this._onDidChangeTreeData.fire(undefined);
+            }
+        } catch (error) {
+            console.error('Error loading more tasks:', error);
+            vscode.window.showErrorMessage(
+                vscode.l10n.t('Error: {0}', error instanceof Error ? error.message : 'Unknown error')
+            );
+        } finally {
+            this.loadingMore = false;
+        }
     }
 
     /**
@@ -280,17 +558,13 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
             ];
         }
 
-        // Only show root level items (my work packages)
         if (element) {
             return [];
         }
 
         try {
-            if (this.workPackages.length === 0) {
-                this.workPackages = await this.client.getMyWorkPackages();
-            }
-
-            if (this.workPackages.length === 0) {
+            const page = await this.ensurePage();
+            if (!page || page.items.length === 0) {
                 return [
                     new OpenProjectTreeItem(
                         vscode.l10n.t('No tasks assigned to you'),
@@ -300,8 +574,8 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
                 ];
             }
 
-            return this.workPackages.map(wp =>
-                new OpenProjectTreeItem(
+            const items = page.items.map(wp => {
+                const item = new OpenProjectTreeItem(
                     wp.subject,
                     'workPackage',
                     vscode.TreeItemCollapsibleState.None,
@@ -311,8 +585,28 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
                         title: vscode.l10n.t('View Activities'),
                         arguments: [wp]
                     }
-                )
-            );
+                );
+                item.id = `wp-${wp.id}`;
+                return item;
+            });
+
+            if (page.hasMore) {
+                const loadMore = new OpenProjectTreeItem(
+                    vscode.l10n.t('Load more ({0} of {1})', page.items.length, page.total),
+                    'loadMore',
+                    vscode.TreeItemCollapsibleState.None,
+                    undefined,
+                    {
+                        command: 'openproject.loadMore',
+                        title: vscode.l10n.t('Load more'),
+                        arguments: [{ kind: 'myTasks' } satisfies LoadMoreScope]
+                    }
+                );
+                loadMore.id = 'load-more-my-tasks';
+                items.push(loadMore);
+            }
+
+            return items;
         } catch (error) {
             console.error('Error loading my tasks:', error);
             return [
@@ -323,5 +617,49 @@ export class MyTasksTreeDataProvider implements vscode.TreeDataProvider<OpenProj
                 )
             ];
         }
+    }
+
+    private publishDescription(): void {
+        this._onDidChangeDescription.fire(this.getViewDescription());
+    }
+
+    private ensurePage(): Promise<LoadedPage<WorkPackage> | undefined> {
+        if (this.page) {
+            return Promise.resolve(this.page);
+        }
+        if (!this.pageRequest) {
+            const request = this.fetchPage(1, undefined);
+            this.pageRequest = request;
+            void request.finally(() => {
+                if (this.pageRequest === request) {
+                    this.pageRequest = undefined;
+                }
+            });
+        }
+        return this.pageRequest;
+    }
+
+    private async fetchPage(
+        offset: number,
+        previous: LoadedPage<WorkPackage> | undefined
+    ): Promise<LoadedPage<WorkPackage> | undefined> {
+        if (!this.client) {
+            return undefined;
+        }
+        const generation = this.generation;
+        const result = await this.client.queryWorkPackages({
+            filters: buildWorkPackageFilters({
+                assigneeMe: true,
+                status: this.preferences.getStatus()
+            }),
+            pageSize: previous?.pageSize ?? DEFAULT_PAGE_SIZE,
+            offset
+        });
+        if (generation !== this.generation) {
+            return this.page;
+        }
+        this.page = toLoadedPage(previous, result);
+        this.publishDescription();
+        return this.page;
     }
 }

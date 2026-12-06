@@ -10,6 +10,10 @@
     "config.gitCommitMessageFormat.description": "Format for Git commit message. Variables: {id}, {subject}, {type}",
     "config.commentTemplates.description": "Predefined comment templates for quick replies",
     "command.authenticate.title": "OpenProject: Authenticate",
+    "command.addWorkspace.title": "OpenProject: Add Workspace",
+    "command.switchWorkspace.title": "OpenProject: Switch Workspace",
+    "command.renameWorkspace.title": "OpenProject: Rename Workspace",
+    "command.removeWorkspace.title": "OpenProject: Remove Workspace",
     "command.refresh.title": "OpenProject: Refresh",
     "command.viewActivities.title": "OpenProject: View Activities",
     "command.addComment.title": "OpenProject: Add Comment",
@@ -17,6 +21,8 @@
     "command.openInBrowser.title": "OpenProject: Open in Browser",
     "command.testNotification.title": "OpenProject: Debug: Test Notification",
     "command.toggleFilter.title": "OpenProject: Toggle My Tasks Filter",
+    "command.filterByStatus.title": "OpenProject: Filter by Status",
+    "command.loadMore.title": "OpenProject: Load More",
     "command.copyToCommit.title": "OpenProject: Copy to Commit Message",
     "command.logTime.title": "OpenProject: Log Time"
 }

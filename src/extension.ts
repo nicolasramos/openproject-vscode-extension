@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
 import { OpenProjectClient } from './api/client';
 import { ConfigurationManager } from './utils/config';
-import { ProjectsTreeDataProvider, MyTasksTreeDataProvider } from './views/projectsTreeView';
+import { WorkspaceManager, WorkspaceProfile } from './services/workspaces';
+import { ProjectsTreeDataProvider, MyTasksTreeDataProvider, LoadMoreScope } from './views/projectsTreeView';
+import { WorkPackageListPreferences, promptForStatusFilter } from './views/listPreferences';
 import { ActivitiesPanel } from './views/activitiesPanel';
 import { WorkPackage, Status } from './api/types';
 import { NotificationService } from './services/notificationService';
@@ -15,21 +17,27 @@ import { DataService } from './services/data';
 export async function activate(context: vscode.ExtensionContext) {
     console.log(vscode.l10n.t('OpenProject extension is now active!'));
 
-    // Initialize configuration manager
-    const configManager = new ConfigurationManager(context);
+    // Workspaces own the URL and token. Settings stay in ConfigurationManager.
+    const workspaceManager = new WorkspaceManager(context);
+    const configManager = new ConfigurationManager(context, workspaceManager);
 
-    // Initialize API client (may be null if not configured)
+    // One active client. Switching replaces it; trees never mix two instances.
     let client: OpenProjectClient | null = null;
     let notificationService: NotificationService | null = null;
     let dataService: DataService | null = null;
-    const storageManager = new StorageManager(context);
     let networkManager: NetworkManager | null = null;
+    let autoRefreshTimer: NodeJS.Timeout | undefined;
+
+    type ConnectResult = 'connected' | 'missing-token' | 'failed';
 
 
+
+    // Filters shared by both trees and restored from globalState.
+    const listPreferences = new WorkPackageListPreferences(context.globalState);
 
     // Create tree data providers
-    const projectsProvider = new ProjectsTreeDataProvider(client);
-    const myTasksProvider = new MyTasksTreeDataProvider(client);
+    const projectsProvider = new ProjectsTreeDataProvider(client, listPreferences);
+    const myTasksProvider = new MyTasksTreeDataProvider(client, listPreferences);
 
     // Register tree views
     const projectsTreeView = vscode.window.createTreeView('openproject.projects', {
@@ -44,6 +52,171 @@ export async function activate(context: vscode.ExtensionContext) {
 
     context.subscriptions.push(projectsTreeView, myTasksTreeView);
 
+    const workspaceStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+    workspaceStatusBar.command = 'openproject.switchWorkspace';
+    context.subscriptions.push(workspaceStatusBar);
+
+    function updateWorkspaceStatusBar(): void {
+        const active = workspaceManager.getActive();
+        if (!active) {
+            workspaceStatusBar.text = `$(server) ${vscode.l10n.t('No workspace')}`;
+            workspaceStatusBar.tooltip = vscode.l10n.t('Add or switch OpenProject workspace');
+        } else {
+            workspaceStatusBar.text = `$(server) ${active.name}`;
+            workspaceStatusBar.tooltip = vscode.l10n.t('Active OpenProject workspace: {0} ({1})', active.name, active.url);
+        }
+        workspaceStatusBar.show();
+    }
+
+    /**
+     * Drop the current client before another workspace is shown.
+     * Trees are cleared only when a client was actually connected, so startup
+     * does not flash an empty list before the first load.
+     */
+    function teardownConnection(): void {
+        notificationService?.stopPolling();
+        notificationService = null;
+        const hadClient = client !== null;
+        client = null;
+        dataService = null;
+        if (hadClient) {
+            projectsProvider.setClient(null);
+            myTasksProvider.setClient(null);
+        }
+        ActivitiesPanel.closeAll();
+        networkManager?.dispose();
+        networkManager = null;
+    }
+
+    async function connectWorkspace(workspace: WorkspaceProfile): Promise<ConnectResult> {
+        teardownConnection();
+        updateWorkspaceStatusBar();
+
+        const token = await workspaceManager.getToken(workspace.id);
+        if (!token) {
+            return 'missing-token';
+        }
+
+        const nextClient = new OpenProjectClient(workspace.url, token);
+        const nextNetwork = new NetworkManager(nextClient);
+        const nextStorage = new StorageManager(context, workspace.id);
+        const nextData = new DataService(nextClient, nextStorage, nextNetwork);
+
+        try {
+            const connected = await nextClient.testConnection();
+            if (!connected) {
+                nextNetwork.dispose();
+                return 'failed';
+            }
+        } catch (error) {
+            nextNetwork.dispose();
+            throw error;
+        }
+
+        client = nextClient;
+        networkManager = nextNetwork;
+        dataService = nextData;
+        projectsProvider.setClient(client);
+        myTasksProvider.setClient(client);
+
+        notificationService = new NotificationService(
+            context,
+            client,
+            dataService,
+            workspace.id,
+            configManager.getNotificationsEnabled(),
+            configManager.getNotificationsPollInterval()
+        );
+        notificationService.startPolling();
+        updateWorkspaceStatusBar();
+        return 'connected';
+    }
+
+    function reportConnectResult(
+        result: ConnectResult,
+        workspace: WorkspaceProfile,
+        successMessage?: string,
+        failureIsWarning = false
+    ): void {
+        if (result === 'connected') {
+            if (successMessage) {
+                vscode.window.showInformationMessage(successMessage);
+            }
+            return;
+        }
+
+        const message = result === 'missing-token'
+            ? vscode.l10n.t('API token is missing for workspace "{0}".', workspace.name)
+            : vscode.l10n.t('Failed to connect to OpenProject. Please check your configuration.');
+        if (failureIsWarning) {
+            vscode.window.showWarningMessage(message);
+            return;
+        }
+        vscode.window.showErrorMessage(message);
+    }
+
+    function startAutoRefresh(): void {
+        if (autoRefreshTimer || !configManager.getAutoRefresh()) {
+            return;
+        }
+
+        const interval = configManager.getRefreshInterval() * 1000;
+        autoRefreshTimer = setInterval(() => {
+            if (!client) {
+                return;
+            }
+            projectsProvider.refresh();
+            myTasksProvider.refresh();
+        }, interval);
+    }
+
+    async function pickWorkspace(placeHolder: string): Promise<WorkspaceProfile | undefined> {
+        const workspaces = workspaceManager.list();
+        if (workspaces.length === 0) {
+            vscode.window.showInformationMessage(vscode.l10n.t('No OpenProject workspace is configured.'));
+            return undefined;
+        }
+
+        const activeId = workspaceManager.getActive()?.id;
+        const picked = await vscode.window.showQuickPick(
+            workspaces.map(workspace => ({
+                label: workspace.name,
+                description: workspace.url,
+                detail: workspace.id === activeId ? vscode.l10n.t('Active') : undefined,
+                workspace
+            })),
+            { placeHolder, matchOnDescription: true, ignoreFocusOut: true }
+        );
+        return picked?.workspace;
+    }
+
+    context.subscriptions.push({
+        dispose: () => {
+            notificationService?.stopPolling();
+            networkManager?.dispose();
+            if (autoRefreshTimer) {
+                clearInterval(autoRefreshTimer);
+            }
+            ActivitiesPanel.closeAll();
+        }
+    });
+
+    projectsTreeView.description = projectsProvider.getViewDescription();
+    myTasksTreeView.description = myTasksProvider.getViewDescription();
+    context.subscriptions.push(
+        projectsProvider.onDidChangeDescription(description => {
+            projectsTreeView.description = description;
+        }),
+        myTasksProvider.onDidChangeDescription(description => {
+            myTasksTreeView.description = description;
+        }),
+        listPreferences.onDidChange(kind => {
+            if (kind === 'assignee') {
+                vscode.commands.executeCommand('setContext', 'openproject:filterActive', listPreferences.isAssignedToMe());
+            }
+        })
+    );
+
     // Register commands
 
     // Authenticate command
@@ -51,38 +224,201 @@ export async function activate(context: vscode.ExtensionContext) {
         'openproject.authenticate',
         async () => {
             const configured = await configManager.configureExtension();
+            if (!configured) {
+                return;
+            }
 
-            if (configured) {
-                const url = configManager.getInstanceUrl()!;
-                const token = await configManager.getApiToken();
+            const active = workspaceManager.getActive();
+            if (!active) {
+                vscode.window.showErrorMessage(vscode.l10n.t('No OpenProject workspace is configured.'));
+                return;
+            }
 
-                if (token) {
-                    client = new OpenProjectClient(url, token);
-                    networkManager = new NetworkManager(client);
-                    dataService = new DataService(client, storageManager, networkManager);
+            try {
+                const result = await connectWorkspace(active);
+                reportConnectResult(
+                    result,
+                    active,
+                    vscode.l10n.t('Successfully connected to OpenProject!')
+                );
+            } catch (error) {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t('Failed to initialize OpenProject client: {0}', error instanceof Error ? error.message : String(error))
+                );
+            }
+        }
+    );
 
-                    // Test connection
-                    const connected = await client.testConnection();
-                    if (connected) {
-                        vscode.window.showInformationMessage(vscode.l10n.t('Successfully connected to OpenProject!'));
-
-                        // Update providers
-                        projectsProvider.setClient(client);
-                        myTasksProvider.setClient(client);
-
-                        // Restart notification service
-                        if (notificationService) {
-                            notificationService.stopPolling();
-                        }
-                        const notificationsEnabled = configManager.getNotificationsEnabled();
-                        const pollInterval = configManager.getNotificationsPollInterval();
-                        notificationService = new NotificationService(context, client, dataService, notificationsEnabled, pollInterval);
-                        notificationService.startPolling();
-                    } else {
-                        vscode.window.showErrorMessage(vscode.l10n.t('Failed to connect to OpenProject. Please check your configuration.'));
-                        client = null;
+    const addWorkspaceCommand = vscode.commands.registerCommand(
+        'openproject.addWorkspace',
+        async () => {
+            const name = await vscode.window.showInputBox({
+                prompt: vscode.l10n.t('Workspace name'),
+                placeHolder: vscode.l10n.t('e.g. Company, Personal'),
+                ignoreFocusOut: true,
+                validateInput: (value) => {
+                    if (!value || value.trim() === '') {
+                        return vscode.l10n.t('Name cannot be empty');
                     }
+                    return null;
                 }
+            });
+            if (!name) {
+                return;
+            }
+
+            const configured = await configManager.configureExtension({ name, forceNew: true });
+            if (!configured) {
+                return;
+            }
+
+            const active = workspaceManager.getActive();
+            if (!active) {
+                return;
+            }
+
+            try {
+                const result = await connectWorkspace(active);
+                reportConnectResult(
+                    result,
+                    active,
+                    vscode.l10n.t('Switched to workspace "{0}".', active.name)
+                );
+            } catch (error) {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t('Failed to initialize OpenProject client: {0}', error instanceof Error ? error.message : String(error))
+                );
+            }
+        }
+    );
+
+    const switchWorkspaceCommand = vscode.commands.registerCommand(
+        'openproject.switchWorkspace',
+        async () => {
+            const activeId = workspaceManager.getActive()?.id;
+            const items: Array<vscode.QuickPickItem & { workspace?: WorkspaceProfile; action?: 'add' }> =
+                workspaceManager.list().map(workspace => ({
+                    label: workspace.name,
+                    description: workspace.url,
+                    detail: workspace.id === activeId ? vscode.l10n.t('Active') : undefined,
+                    workspace
+                }));
+            items.push({
+                label: `$(add) ${vscode.l10n.t('Add workspace...')}`,
+                alwaysShow: true,
+                action: 'add'
+            });
+
+            const picked = await vscode.window.showQuickPick(items, {
+                placeHolder: vscode.l10n.t('Switch OpenProject workspace'),
+                matchOnDescription: true,
+                ignoreFocusOut: true
+            });
+            if (!picked) {
+                return;
+            }
+            if (picked.action === 'add') {
+                await vscode.commands.executeCommand('openproject.addWorkspace');
+                return;
+            }
+            if (!picked.workspace || picked.workspace.id === activeId) {
+                return;
+            }
+
+            await workspaceManager.setActive(picked.workspace.id);
+            try {
+                const result = await connectWorkspace(picked.workspace);
+                reportConnectResult(
+                    result,
+                    picked.workspace,
+                    vscode.l10n.t('Switched to workspace "{0}".', picked.workspace.name)
+                );
+            } catch (error) {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t('Failed to initialize OpenProject client: {0}', error instanceof Error ? error.message : String(error))
+                );
+            }
+        }
+    );
+
+    const renameWorkspaceCommand = vscode.commands.registerCommand(
+        'openproject.renameWorkspace',
+        async () => {
+            const workspaces = workspaceManager.list();
+            if (workspaces.length === 0) {
+                vscode.window.showInformationMessage(vscode.l10n.t('No OpenProject workspace is configured.'));
+                return;
+            }
+
+            const target = workspaces.length === 1
+                ? workspaces[0]
+                : await pickWorkspace(vscode.l10n.t('Select a workspace to rename'));
+            if (!target) {
+                return;
+            }
+
+            const name = await vscode.window.showInputBox({
+                prompt: vscode.l10n.t('New workspace name'),
+                value: target.name,
+                ignoreFocusOut: true,
+                validateInput: (value) => {
+                    if (!value || value.trim() === '') {
+                        return vscode.l10n.t('Name cannot be empty');
+                    }
+                    return null;
+                }
+            });
+            if (!name) {
+                return;
+            }
+
+            await workspaceManager.rename(target.id, name);
+            updateWorkspaceStatusBar();
+            vscode.window.showInformationMessage(vscode.l10n.t('Workspace renamed to "{0}".', name.trim()));
+        }
+    );
+
+    const removeWorkspaceCommand = vscode.commands.registerCommand(
+        'openproject.removeWorkspace',
+        async () => {
+            const target = await pickWorkspace(vscode.l10n.t('Select a workspace to remove'));
+            if (!target) {
+                return;
+            }
+
+            const removeLabel = vscode.l10n.t('Remove');
+            const confirmed = await vscode.window.showWarningMessage(
+                vscode.l10n.t('Remove workspace "{0}"? Its API token will be deleted.', target.name),
+                { modal: true },
+                removeLabel
+            );
+            if (confirmed !== removeLabel) {
+                return;
+            }
+
+            const wasActive = workspaceManager.getActive()?.id === target.id;
+            await workspaceManager.remove(target.id);
+            vscode.window.showInformationMessage(vscode.l10n.t('Workspace "{0}" removed.', target.name));
+
+            if (!wasActive) {
+                return;
+            }
+
+            const remaining = workspaceManager.list();
+            if (remaining.length === 0) {
+                teardownConnection();
+                updateWorkspaceStatusBar();
+                return;
+            }
+
+            await workspaceManager.setActive(remaining[0].id);
+            try {
+                const result = await connectWorkspace(remaining[0]);
+                reportConnectResult(result, remaining[0]);
+            } catch (error) {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t('Failed to initialize OpenProject client: {0}', error instanceof Error ? error.message : String(error))
+                );
             }
         }
     );
@@ -92,44 +428,34 @@ export async function activate(context: vscode.ExtensionContext) {
         'openproject.refresh',
         async () => {
             if (!client) {
+                const configureLabel = vscode.l10n.t('Configure');
+                const cancelLabel = vscode.l10n.t('Cancel');
                 const configure = await vscode.window.showInformationMessage(
                     vscode.l10n.t('OpenProject is not configured. Would you like to configure it now?'),
-                    vscode.l10n.t('Configure'),
-                    vscode.l10n.t('Cancel')
+                    configureLabel,
+                    cancelLabel
                 );
 
-                if (configure === 'Configure') {
+                if (configure === configureLabel) {
                     const configured = await configManager.configureExtension();
                     if (configured) {
-                        const url = configManager.getInstanceUrl();
-                        if (!url) {
-                            vscode.window.showErrorMessage(vscode.l10n.t('OpenProject URL not configured.'));
+                        const active = workspaceManager.getActive();
+                        if (!active) {
+                            vscode.window.showErrorMessage(vscode.l10n.t('No OpenProject workspace is configured.'));
                             return;
                         }
 
-                        const token = await configManager.getApiToken();
-                        if (token) {
-                            try {
-                                client = new OpenProjectClient(url, token);
-                                networkManager?.dispose();
-                                networkManager = new NetworkManager(client);
-                                dataService = new DataService(client, storageManager, networkManager);
-                                const connected = await client.testConnection();
-                                if (connected) {
-                                    projectsProvider.setClient(client);
-                                    myTasksProvider.setClient(client);
-                                    vscode.window.showInformationMessage(vscode.l10n.t('✓ Successfully connected to OpenProject!'));
-                                    projectsProvider.refresh();
-                                    myTasksProvider.refresh();
-                                    return;
-                                } else {
-                                    vscode.window.showErrorMessage(vscode.l10n.t('Failed to connect to OpenProject. Please check your configuration.'));
-                                    client = null;
-                                }
-                            } catch (error) {
-                                vscode.window.showErrorMessage(vscode.l10n.t('Error initializing client: {0}', error instanceof Error ? error.message : String(error)));
-                                client = null;
-                            }
+                        try {
+                            const result = await connectWorkspace(active);
+                            reportConnectResult(
+                                result,
+                                active,
+                                vscode.l10n.t('✓ Successfully connected to OpenProject!')
+                            );
+                        } catch (error) {
+                            vscode.window.showErrorMessage(
+                                vscode.l10n.t('Error initializing client: {0}', error instanceof Error ? error.message : String(error))
+                            );
                         }
                     }
                 }
@@ -158,7 +484,12 @@ export async function activate(context: vscode.ExtensionContext) {
                 return;
             }
 
-            ActivitiesPanel.createOrShow(context.extensionUri, dataService, workPackage.id);
+            ActivitiesPanel.createOrShow(
+                context.extensionUri,
+                dataService,
+                workPackage.id,
+                client.getInstanceUrl()
+            );
         }
     );
 
@@ -311,13 +642,13 @@ export async function activate(context: vscode.ExtensionContext) {
     // Toggle My Tasks Filter command
     const toggleFilterCommand = vscode.commands.registerCommand(
         'openproject.toggleFilter',
-        () => {
+        async () => {
             if (!client) {
                 vscode.window.showErrorMessage(vscode.l10n.t('OpenProject is not configured'));
                 return;
             }
 
-            const isFiltered = projectsProvider.toggleFilter();
+            const isFiltered = await listPreferences.toggleAssignedToMe();
             vscode.commands.executeCommand('setContext', 'openproject:filterActive', isFiltered);
 
             if (isFiltered) {
@@ -325,6 +656,46 @@ export async function activate(context: vscode.ExtensionContext) {
             } else {
                 vscode.window.showInformationMessage(vscode.l10n.t('Showing all tasks'));
             }
+        }
+    );
+
+    // Status filter for both trees. Closed statuses start unchecked.
+    const filterByStatusCommand = vscode.commands.registerCommand(
+        'openproject.filterByStatus',
+        async () => {
+            if (!client) {
+                vscode.window.showErrorMessage(vscode.l10n.t('OpenProject is not configured'));
+                return;
+            }
+
+            try {
+                const statuses = await client.getStatuses();
+                const next = await promptForStatusFilter(statuses, listPreferences.getStatus());
+                if (next) {
+                    await listPreferences.setStatus(next);
+                }
+            } catch (error) {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t('Error: {0}', error instanceof Error ? error.message : 'Unknown error')
+                );
+            }
+        }
+    );
+
+    // Load the next page only. The tree item passes the list to extend.
+    const loadMoreCommand = vscode.commands.registerCommand(
+        'openproject.loadMore',
+        async (scope?: LoadMoreScope) => {
+            if (!client || !scope) {
+                return;
+            }
+
+            if (scope.kind === 'myTasks') {
+                await myTasksProvider.loadMore();
+                return;
+            }
+
+            await projectsProvider.loadMore(scope);
         }
     );
 
@@ -382,12 +753,16 @@ export async function activate(context: vscode.ExtensionContext) {
         }
     );
 
-    // Initialize filter context
-    vscode.commands.executeCommand('setContext', 'openproject:filterActive', false);
+    // Initialize filter context from the persisted assignee toggle.
+    vscode.commands.executeCommand('setContext', 'openproject:filterActive', listPreferences.isAssignedToMe());
 
     // Register all commands
     context.subscriptions.push(
         authenticateCommand,
+        addWorkspaceCommand,
+        switchWorkspaceCommand,
+        renameWorkspaceCommand,
+        removeWorkspaceCommand,
         refreshCommand,
         viewActivitiesCommand,
         addCommentCommand,
@@ -395,66 +770,60 @@ export async function activate(context: vscode.ExtensionContext) {
         openInBrowserCommand,
         testNotificationCommand,
         toggleFilterCommand,
+        filterByStatusCommand,
+        loadMoreCommand,
         copyToCommitCommand
     );
 
     // Initialize asynchronously to allow command registration to complete first
     (async () => {
-        // Try to initialize client with existing configuration
+        try {
+            await workspaceManager.migrateLegacyIfNeeded(configManager);
+        } catch (error) {
+            console.error('Failed to migrate OpenProject workspace', error);
+        }
+        updateWorkspaceStatusBar();
+
+        const active = workspaceManager.getActive();
         const isConfigured = await configManager.isConfigured();
-        if (isConfigured) {
-            const url = configManager.getInstanceUrl();
-            if (!url) {
-                console.error(vscode.l10n.t('OpenProject URL configured but retrieved as undefined'));
-                return;
-            }
-
-            const token = await configManager.getApiToken();
-            if (token) {
-                try {
-                    client = new OpenProjectClient(url, token);
-                    networkManager = new NetworkManager(client);
-                    dataService = new DataService(client, storageManager, networkManager);
-
-                    // Test connection
-                    const connected = await client.testConnection();
-                    if (!connected) {
-                        vscode.window.showWarningMessage(
-                            vscode.l10n.t('Failed to connect to OpenProject. Please check your configuration.')
-                        );
-                        client = null;
-                    } else {
-                        // Update providers
-                        projectsProvider.setClient(client);
-                        myTasksProvider.setClient(client);
-
-                        // Initialize notification service
-                        const notificationsEnabled = configManager.getNotificationsEnabled();
-                        const pollInterval = configManager.getNotificationsPollInterval();
-                        notificationService = new NotificationService(context, client, dataService, notificationsEnabled, pollInterval);
-                        notificationService.startPolling();
-
-                        // Auto-refresh if enabled
-                        if (configManager.getAutoRefresh()) {
-                            const interval = configManager.getRefreshInterval() * 1000;
-                            const autoRefreshTimer = setInterval(() => {
-                                projectsProvider.refresh();
-                                myTasksProvider.refresh();
-                            }, interval);
-
-                            context.subscriptions.push({
-                                dispose: () => clearInterval(autoRefreshTimer)
-                            });
-                        }
-                    }
-                } catch (error) {
-                    vscode.window.showErrorMessage(vscode.l10n.t('Failed to initialize OpenProject client: {0}', error instanceof Error ? error.message : String(error)));
-                    client = null;
+        if (isConfigured && active) {
+            try {
+                const result = await connectWorkspace(active);
+                if (result === 'connected') {
+                    startAutoRefresh();
+                } else {
+                    reportConnectResult(result, active, undefined, true);
                 }
+            } catch (error) {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t('Failed to initialize OpenProject client: {0}', error instanceof Error ? error.message : String(error))
+                );
             }
-        } else {
-            // Prompt configuration if not configured
-            await configManager.promptConfiguration();
+            return;
+        }
+
+        const configuredNow = await configManager.promptConfiguration();
+        if (!configuredNow) {
+            return;
+        }
+
+        const created = workspaceManager.getActive();
+        if (!created) {
+            return;
+        }
+
+        try {
+            const result = await connectWorkspace(created);
+            if (result === 'connected') {
+                vscode.window.showInformationMessage(vscode.l10n.t('Successfully connected to OpenProject!'));
+                startAutoRefresh();
+            } else {
+                reportConnectResult(result, created, undefined, true);
+            }
+        } catch (error) {
+            vscode.window.showErrorMessage(
+                vscode.l10n.t('Failed to initialize OpenProject client: {0}', error instanceof Error ? error.message : String(error))
+            );
         }
     })();
 }
@@ -464,10 +833,5 @@ export async function activate(context: vscode.ExtensionContext) {
  */
 export function deactivate() {
     console.log('OpenProject extension deactivated');
-    // Stop notification polling is handled by extension context disposal, 
-    // but good practice to stop timers explicitly if we had a global reference.
-    // However, since notificationService is local to activate(), we can't easily reach it here 
-    // without moving it to module scope or adding it to context.subscriptions.
-    // Let's rely on standard garbage collection as the timer is attached to the class instance.
-    // BETTER: Add a dispose method to NotificationService and add it to subscriptions.
+    // Polling, the network check, and activity panels are disposed via context.subscriptions.
 }
