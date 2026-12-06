@@ -97,8 +97,10 @@ export class NotificationService {
             const state = this.getState();
             const lastCheckDate = state.lastCheck ? new Date(state.lastCheck) : new Date(0);
 
-            // Get user's work packages
-            const workPackages = await this.client.getMyWorkPackages();
+            // Notification query is independent of the tree: no status filter,
+            // no updatedAt sort, and no Load more offset. Do not switch this to
+            // queryWorkPackages; that would change which packages are polled.
+            const workPackages = await this.client.getNotificationWorkPackages();
             
             const newEvents: NotificationEvent[] = [];
 

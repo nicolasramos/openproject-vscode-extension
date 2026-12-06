@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import { OpenProjectClient } from './api/client';
 import { ConfigurationManager } from './utils/config';
-import { ProjectsTreeDataProvider, MyTasksTreeDataProvider } from './views/projectsTreeView';
+import { ProjectsTreeDataProvider, MyTasksTreeDataProvider, LoadMoreScope } from './views/projectsTreeView';
+import { WorkPackageListPreferences, promptForStatusFilter } from './views/listPreferences';
 import { ActivitiesPanel } from './views/activitiesPanel';
 import { WorkPackage, Status } from './api/types';
 import { NotificationService } from './services/notificationService';
@@ -27,9 +28,12 @@ export async function activate(context: vscode.ExtensionContext) {
 
 
 
+    // Filters shared by both trees and restored from globalState.
+    const listPreferences = new WorkPackageListPreferences(context.globalState);
+
     // Create tree data providers
-    const projectsProvider = new ProjectsTreeDataProvider(client);
-    const myTasksProvider = new MyTasksTreeDataProvider(client);
+    const projectsProvider = new ProjectsTreeDataProvider(client, listPreferences);
+    const myTasksProvider = new MyTasksTreeDataProvider(client, listPreferences);
 
     // Register tree views
     const projectsTreeView = vscode.window.createTreeView('openproject.projects', {
@@ -43,6 +47,22 @@ export async function activate(context: vscode.ExtensionContext) {
     });
 
     context.subscriptions.push(projectsTreeView, myTasksTreeView);
+
+    projectsTreeView.description = projectsProvider.getViewDescription();
+    myTasksTreeView.description = myTasksProvider.getViewDescription();
+    context.subscriptions.push(
+        projectsProvider.onDidChangeDescription(description => {
+            projectsTreeView.description = description;
+        }),
+        myTasksProvider.onDidChangeDescription(description => {
+            myTasksTreeView.description = description;
+        }),
+        listPreferences.onDidChange(kind => {
+            if (kind === 'assignee') {
+                vscode.commands.executeCommand('setContext', 'openproject:filterActive', listPreferences.isAssignedToMe());
+            }
+        })
+    );
 
     // Register commands
 
@@ -311,13 +331,13 @@ export async function activate(context: vscode.ExtensionContext) {
     // Toggle My Tasks Filter command
     const toggleFilterCommand = vscode.commands.registerCommand(
         'openproject.toggleFilter',
-        () => {
+        async () => {
             if (!client) {
                 vscode.window.showErrorMessage(vscode.l10n.t('OpenProject is not configured'));
                 return;
             }
 
-            const isFiltered = projectsProvider.toggleFilter();
+            const isFiltered = await listPreferences.toggleAssignedToMe();
             vscode.commands.executeCommand('setContext', 'openproject:filterActive', isFiltered);
 
             if (isFiltered) {
@@ -325,6 +345,46 @@ export async function activate(context: vscode.ExtensionContext) {
             } else {
                 vscode.window.showInformationMessage(vscode.l10n.t('Showing all tasks'));
             }
+        }
+    );
+
+    // Status filter for both trees. Closed statuses start unchecked.
+    const filterByStatusCommand = vscode.commands.registerCommand(
+        'openproject.filterByStatus',
+        async () => {
+            if (!client) {
+                vscode.window.showErrorMessage(vscode.l10n.t('OpenProject is not configured'));
+                return;
+            }
+
+            try {
+                const statuses = await client.getStatuses();
+                const next = await promptForStatusFilter(statuses, listPreferences.getStatus());
+                if (next) {
+                    await listPreferences.setStatus(next);
+                }
+            } catch (error) {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t('Error: {0}', error instanceof Error ? error.message : 'Unknown error')
+                );
+            }
+        }
+    );
+
+    // Load the next page only. The tree item passes the list to extend.
+    const loadMoreCommand = vscode.commands.registerCommand(
+        'openproject.loadMore',
+        async (scope?: LoadMoreScope) => {
+            if (!client || !scope) {
+                return;
+            }
+
+            if (scope.kind === 'myTasks') {
+                await myTasksProvider.loadMore();
+                return;
+            }
+
+            await projectsProvider.loadMore(scope);
         }
     );
 
@@ -382,8 +442,8 @@ export async function activate(context: vscode.ExtensionContext) {
         }
     );
 
-    // Initialize filter context
-    vscode.commands.executeCommand('setContext', 'openproject:filterActive', false);
+    // Initialize filter context from the persisted assignee toggle.
+    vscode.commands.executeCommand('setContext', 'openproject:filterActive', listPreferences.isAssignedToMe());
 
     // Register all commands
     context.subscriptions.push(
@@ -395,6 +455,8 @@ export async function activate(context: vscode.ExtensionContext) {
         openInBrowserCommand,
         testNotificationCommand,
         toggleFilterCommand,
+        filterByStatusCommand,
+        loadMoreCommand,
         copyToCommitCommand
     );
 
