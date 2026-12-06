@@ -110,6 +110,22 @@
                 "title": "%command.authenticate.title%"
             },
             {
+                "command": "openproject.addWorkspace",
+                "title": "%command.addWorkspace.title%"
+            },
+            {
+                "command": "openproject.switchWorkspace",
+                "title": "%command.switchWorkspace.title%"
+            },
+            {
+                "command": "openproject.renameWorkspace",
+                "title": "%command.renameWorkspace.title%"
+            },
+            {
+                "command": "openproject.removeWorkspace",
+                "title": "%command.removeWorkspace.title%"
+            },
+            {
                 "command": "openproject.refresh",
                 "title": "%command.refresh.title%",
                 "icon": "$(refresh)"
