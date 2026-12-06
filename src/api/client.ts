@@ -6,6 +6,9 @@ import {
     Activity,
     HalCollection,
     WorkPackageFilter,
+    WorkPackageQuery,
+    CollectionPageQuery,
+    PagedResult,
     WorkPackageUpdateRequest,
     ActivityCreateRequest,
     TimeEntry,
@@ -15,6 +18,12 @@ import {
 } from './types';
 import FormData from 'form-data';
 import * as fs from 'fs';
+
+/** Default list page size for tree views. OpenProject itself defaults to 20. */
+export const DEFAULT_PAGE_SIZE = 50;
+
+/** Most recently updated first. OpenProject's own default is id ascending. */
+export const DEFAULT_WORK_PACKAGE_SORT: [string, 'asc' | 'desc'][] = [['updatedAt', 'desc']];
 
 /**
  * OpenProject API Client
@@ -89,11 +98,19 @@ export class OpenProjectClient {
     }
 
     /**
-     * Get all projects
+     * Get one page of projects.
+     * `offset` is the 1-based page number. Does not walk later pages.
      */
-    async getProjects(): Promise<Project[]> {
-        const response = await this.axiosInstance.get<HalCollection<Project>>('/projects');
-        return response.data._embedded.elements;
+    async getProjects(page?: CollectionPageQuery): Promise<PagedResult<Project>> {
+        const pageSize = page?.pageSize ?? DEFAULT_PAGE_SIZE;
+        const offset = page?.offset ?? 1;
+        const response = await this.axiosInstance.get<HalCollection<Project>>('/projects', {
+            params: {
+                pageSize: String(pageSize),
+                offset: String(offset)
+            }
+        });
+        return this.toPagedResult(response.data, pageSize, offset);
     }
 
     /**
@@ -113,7 +130,8 @@ export class OpenProjectClient {
     }
 
     /**
-     * Get work packages with optional filters
+     * Get work packages with optional filters.
+     * Returns only the elements of the response. List views use {@link queryWorkPackages}.
      */
     async getWorkPackages(filters?: WorkPackageFilter): Promise<WorkPackage[]> {
         const params: Record<string, string> = {};
@@ -128,6 +146,38 @@ export class OpenProjectClient {
         );
 
         return response.data._embedded.elements;
+    }
+
+    /**
+     * List work packages with server-side filters, sort, and paging.
+     * Omitted filters default to open statuses (`operator` `o`). Pass `filters: []`
+     * to apply no status filter. Sort defaults to `updatedAt` descending.
+     * `offset` is the 1-based page number. Only the requested page is fetched.
+     */
+    async queryWorkPackages(query: WorkPackageQuery = {}): Promise<PagedResult<WorkPackage>> {
+        const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
+        const offset = query.offset ?? 1;
+        const sortBy = query.sortBy ?? DEFAULT_WORK_PACKAGE_SORT;
+        const filters = query.filters ?? [{
+            status: {
+                operator: 'o',
+                values: []
+            }
+        }];
+
+        const params: Record<string, string> = {
+            pageSize: String(pageSize),
+            offset: String(offset),
+            sortBy: JSON.stringify(sortBy),
+            filters: JSON.stringify(filters)
+        };
+
+        const response = await this.axiosInstance.get<HalCollection<WorkPackage>>(
+            '/work_packages',
+            { params }
+        );
+
+        return this.toPagedResult(response.data, pageSize, offset);
     }
 
     /**
@@ -152,9 +202,21 @@ export class OpenProjectClient {
     }
 
     /**
-     * Get work packages assigned to current user
+     * First API page of work packages assigned to the current user.
+     * No page size, sort, or status filter — kept for callers that must not
+     * follow the tree query. Notification polling uses {@link getNotificationWorkPackages}.
      */
     async getMyWorkPackages(): Promise<WorkPackage[]> {
+        return this.getNotificationWorkPackages();
+    }
+
+    /**
+     * Work packages polled for notifications.
+     * Separate from {@link queryWorkPackages}: no status filter, no `updatedAt`
+     * sort, and no page size or offset. The visible page must not change how
+     * many packages are polled or how many activity requests that polling makes.
+     */
+    async getNotificationWorkPackages(): Promise<WorkPackage[]> {
         const filters: WorkPackageFilter = {
             assignee: {
                 operator: '=',
@@ -363,6 +425,36 @@ export class OpenProjectClient {
             console.error('Failed to upload attachment:', error);
             throw error;
         }
+    }
+
+    /**
+     * Map a HAL collection to a page result.
+     * Another page exists when the 1-based offset has not yet covered `total`.
+     */
+    private toPagedResult<T>(
+        collection: HalCollection<T>,
+        requestedPageSize: number,
+        requestedOffset: number
+    ): PagedResult<T> {
+        const elements = collection._embedded?.elements ?? [];
+        const total = typeof collection.total === 'number' ? collection.total : elements.length;
+        const pageSize = collection.pageSize && collection.pageSize > 0
+            ? collection.pageSize
+            : requestedPageSize;
+        const offset = collection.offset && collection.offset > 0
+            ? collection.offset
+            : requestedOffset;
+        const next = collection._links?.nextByOffset;
+        const hasNextLink = !!next && !Array.isArray(next) && !!next.href;
+
+        return {
+            elements,
+            total,
+            count: typeof collection.count === 'number' ? collection.count : elements.length,
+            pageSize,
+            offset,
+            hasMore: hasNextLink || offset * pageSize < total
+        };
     }
 
     /**

@@ -23,8 +23,8 @@ export class DataService {
         if (this.network.isOnline) {
             try {
                 const projects = await this.client.getProjects();
-                await this.storage.cacheProjects(projects);
-                return projects;
+                await this.storage.cacheProjects(projects.elements);
+                return projects.elements;
             } catch (e) {
                 console.warn('Failed to fetch projects, returning cache', e);
             }

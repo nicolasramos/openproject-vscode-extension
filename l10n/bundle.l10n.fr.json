@@ -29,5 +29,22 @@
     "Failed to initialize OpenProject client: {0}": "Échec de l'initialisation du client OpenProject : {0}",
     "OpenProject URL configured but retrieved as undefined": "URL OpenProject configurée mais récupérée comme indéfinie",
     "OpenProject configuration saved successfully!": "Configuration OpenProject enregistrée avec succès !",
-    "Could not get OpenProject URL from configuration": "Impossible d'obtenir l'URL OpenProject depuis la configuration"
+    "Could not get OpenProject URL from configuration": "Impossible d'obtenir l'URL OpenProject depuis la configuration",
+    "Assigned to me": "Assigned to me",
+    "All statuses": "All statuses",
+    "{0} statuses": "{0} statuses",
+    "Open statuses": "Open statuses",
+    "{0} · {1} of {2}": "{0} · {1} of {2}",
+    "Open only": "Open only",
+    "Use the open status shortcut": "Use the open status shortcut",
+    "Do not filter by status": "Do not filter by status",
+    "Statuses": "Statuses",
+    "Closed": "Closed",
+    "Open": "Open",
+    "Filter by status": "Filter by status",
+    "Select statuses. Closed statuses start unchecked.": "Select statuses. Closed statuses start unchecked.",
+    "Select at least one status, or choose Open only.": "Select at least one status, or choose Open only.",
+    "Load more ({0} of {1})": "Load more ({0} of {1})",
+    "{0} of {1}": "{0} of {1}",
+    "Load more": "Load more"
 }

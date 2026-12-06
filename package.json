@@ -140,6 +140,15 @@
                 "icon": "$(filter)"
             },
             {
+                "command": "openproject.filterByStatus",
+                "title": "%command.filterByStatus.title%",
+                "icon": "$(list-filter)"
+            },
+            {
+                "command": "openproject.loadMore",
+                "title": "%command.loadMore.title%"
+            },
+            {
                 "command": "openproject.copyToCommit",
                 "title": "%command.copyToCommit.title%"
             }
@@ -162,6 +171,18 @@
                     "when": "view == openproject.projects && openproject:filterActive",
                     "group": "navigation",
                     "icon": "$(filter-filled)"
+                },
+                {
+                    "command": "openproject.filterByStatus",
+                    "when": "view == openproject.projects || view == openproject.myTasks",
+                    "group": "navigation",
+                    "icon": "$(list-filter)"
+                }
+            ],
+            "commandPalette": [
+                {
+                    "command": "openproject.loadMore",
+                    "when": "false"
                 }
             ],
             "view/item/context": [
