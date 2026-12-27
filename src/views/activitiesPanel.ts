@@ -8,9 +8,12 @@ import { marked } from 'marked';
  */
 export class ActivitiesPanel {
   private static currentPanel: ActivitiesPanel | undefined;
+  /** Bumped when panels are closed so an in-flight open cannot revive the previous workspace. */
+  private static session = 0;
   private readonly panel: vscode.WebviewPanel;
   private readonly dataService: DataService;
   private workPackage: WorkPackage;
+  private instanceUrl: string;
   private activities: Activity[] = [];
   private statuses: Status[] = [];
   private disposables: vscode.Disposable[] = [];
@@ -18,11 +21,13 @@ export class ActivitiesPanel {
   private constructor(
     panel: vscode.WebviewPanel,
     dataService: DataService,
-    workPackage: WorkPackage
+    workPackage: WorkPackage,
+    instanceUrl: string
   ) {
     this.panel = panel;
     this.dataService = dataService;
     this.workPackage = workPackage;
+    this.instanceUrl = ActivitiesPanel.normalizeInstanceUrl(instanceUrl);
 
     // Set up event handlers
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
@@ -37,13 +42,28 @@ export class ActivitiesPanel {
   }
 
   /**
-   * Create or show the activities panel
+   * Close the activities panel so a workspace switch cannot keep showing the previous instance.
+   */
+  public static closeAll(): void {
+    ActivitiesPanel.session++;
+    ActivitiesPanel.currentPanel?.panel.dispose();
+  }
+
+  private static normalizeInstanceUrl(instanceUrl: string): string {
+    return instanceUrl.replace(/\/$/, '');
+  }
+
+  /**
+   * Create or show the activities panel.
+   * instanceUrl is the active workspace URL, not openproject.instanceUrl.
    */
   public static async createOrShow(
     extensionUri: vscode.Uri,
     dataService: DataService,
-    workPackageId: number
+    workPackageId: number,
+    instanceUrl: string
   ): Promise<void> {
+    const session = ActivitiesPanel.session;
     const column = vscode.window.activeTextEditor
       ? vscode.window.activeTextEditor.viewColumn
       : undefined;
@@ -51,6 +71,7 @@ export class ActivitiesPanel {
     // If we already have a panel, show it
     if (ActivitiesPanel.currentPanel) {
       ActivitiesPanel.currentPanel.panel.reveal(column);
+      ActivitiesPanel.currentPanel.instanceUrl = ActivitiesPanel.normalizeInstanceUrl(instanceUrl);
       if (ActivitiesPanel.currentPanel.workPackage.id !== workPackageId) {
         // If switching WP, needs reload. Ideally navigate.
         // For now, simpler to just load new data into existing panel or recreate.
@@ -60,6 +81,9 @@ export class ActivitiesPanel {
         // Let's fetch the new WP and update.
         try {
           const wp = await dataService.getWorkPackage(workPackageId);
+          if (session !== ActivitiesPanel.session || !ActivitiesPanel.currentPanel) {
+            return;
+          }
           if (wp) {
             ActivitiesPanel.currentPanel.workPackage = wp;
             ActivitiesPanel.currentPanel.loadData();
@@ -75,10 +99,22 @@ export class ActivitiesPanel {
     let workPackage: WorkPackage;
     try {
       const wp = await dataService.getWorkPackage(workPackageId);
-      if (!wp) throw new Error(vscode.l10n.t('Work package not found'));
+      if (session !== ActivitiesPanel.session) {
+        return;
+      }
+      if (!wp) {
+        throw new Error(vscode.l10n.t('Work package not found'));
+      }
       workPackage = wp;
     } catch (error) {
+      if (session !== ActivitiesPanel.session) {
+        return;
+      }
       vscode.window.showErrorMessage(vscode.l10n.t('Failed to load work package: {0}', String(error)));
+      return;
+    }
+
+    if (session !== ActivitiesPanel.session) {
       return;
     }
 
@@ -93,7 +129,12 @@ export class ActivitiesPanel {
       }
     );
 
-    ActivitiesPanel.currentPanel = new ActivitiesPanel(panel, dataService, workPackage);
+    if (session !== ActivitiesPanel.session) {
+      panel.dispose();
+      return;
+    }
+
+    ActivitiesPanel.currentPanel = new ActivitiesPanel(panel, dataService, workPackage, instanceUrl);
   }
 
   /**
@@ -277,7 +318,7 @@ export class ActivitiesPanel {
     const matches = [...html.matchAll(imgRegex)];
 
     let newHtml = html;
-    const instanceUrl = vscode.workspace.getConfiguration('openproject').get<string>('instanceUrl') || '';
+    const instanceUrl = this.instanceUrl;
 
     const replacements = new Map<string, string>();
 

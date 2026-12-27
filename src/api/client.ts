@@ -304,6 +304,14 @@ export class OpenProjectClient {
     }
 
     /**
+     * Instance URL with no trailing slash.
+     * Activity images use this instead of the legacy settings URL.
+     */
+    getInstanceUrl(): string {
+        return this.baseUrl;
+    }
+
+    /**
      * Get the web URL for a work package
      */
     getWorkPackageUrl(workPackageId: number): string {

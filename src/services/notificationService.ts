@@ -30,9 +30,11 @@ export class NotificationService {
     private static readonly DEFAULT_POLL_INTERVAL = 300; // 5 minutes in seconds
     
     private pollingTimer: NodeJS.Timeout | null = null;
+    private stopped = false;
     private context: vscode.ExtensionContext;
     private client: OpenProjectClient;
     private dataService: DataService;
+    private workspaceId: string;
     private enabled: boolean;
     private pollInterval: number;
 
@@ -40,14 +42,37 @@ export class NotificationService {
         context: vscode.ExtensionContext,
         client: OpenProjectClient,
         dataService: DataService,
+        workspaceId: string,
         enabled: boolean = true,
         pollInterval: number = NotificationService.DEFAULT_POLL_INTERVAL
     ) {
         this.context = context;
         this.client = client;
         this.dataService = dataService;
+        this.workspaceId = workspaceId;
         this.enabled = enabled;
         this.pollInterval = pollInterval;
+    }
+
+    /**
+     * Move the unprefixed notification state onto a workspace.
+     * Used once, when the legacy single instance becomes the Default workspace.
+     */
+    static async adoptLegacyState(context: vscode.ExtensionContext, workspaceId: string): Promise<void> {
+        const legacy = context.globalState.get<NotificationState>(NotificationService.STATE_KEY);
+        if (legacy === undefined) {
+            return;
+        }
+        await context.globalState.update(NotificationService.stateKeyFor(workspaceId), legacy);
+        await context.globalState.update(NotificationService.STATE_KEY, undefined);
+    }
+
+    private static stateKeyFor(workspaceId: string): string {
+        return `${NotificationService.STATE_KEY}.${workspaceId}`;
+    }
+
+    private stateKey(): string {
+        return NotificationService.stateKeyFor(this.workspaceId);
     }
 
     /**
@@ -59,8 +84,9 @@ export class NotificationService {
             return;
         }
 
-        // Stop any existing timer
-        this.stopPolling();
+        // Stop any existing timer without marking this new session as stopped.
+        this.stopTimer();
+        this.stopped = false;
 
         console.log(`Starting notification polling every ${this.pollInterval} seconds`);
 
@@ -81,6 +107,11 @@ export class NotificationService {
      * Stop polling
      */
     stopPolling(): void {
+        this.stopped = true;
+        this.stopTimer();
+    }
+
+    private stopTimer(): void {
         if (this.pollingTimer) {
             clearInterval(this.pollingTimer);
             this.pollingTimer = null;
@@ -92,6 +123,10 @@ export class NotificationService {
      * Main polling function - check for new activities
      */
     private async checkForUpdates(): Promise<void> {
+        if (this.stopped) {
+            return;
+        }
+
         try {
             // Get current state
             const state = this.getState();
@@ -106,6 +141,9 @@ export class NotificationService {
 
             // Check each work package for new activities
             for (const wp of workPackages) {
+                if (this.stopped) {
+                    return;
+                }
                 try {
                     const activities = await this.client.getWorkPackageActivities(wp.id);
                     
@@ -129,9 +167,17 @@ export class NotificationService {
                 }
             }
 
-            // Show notifications
+            // Show notifications. A workspace switch sets stopped so this
+            // in-flight poll cannot open a panel for the previous instance.
             for (const event of newEvents) {
+                if (this.stopped) {
+                    return;
+                }
                 await this.showNotification(event);
+            }
+
+            if (this.stopped) {
+                return;
             }
 
             // Update state
@@ -227,10 +273,14 @@ export class NotificationService {
         );
 
         if (action === 'View') {
+            if (this.stopped) {
+                return;
+            }
             ActivitiesPanel.createOrShow(
                 this.context.extensionUri,
                 this.dataService,
-                event.workPackage.id
+                event.workPackage.id,
+                this.client.getInstanceUrl()
             );
         }
     }
@@ -240,7 +290,7 @@ export class NotificationService {
      */
     private getState(): NotificationState {
         return this.context.globalState.get<NotificationState>(
-            NotificationService.STATE_KEY,
+            this.stateKey(),
             { lastCheck: new Date(0).toISOString(), seenActivityIds: [] }
         );
     }
@@ -262,7 +312,7 @@ export class NotificationService {
             seenActivityIds: trimmedSeenIds
         };
 
-        this.context.globalState.update(NotificationService.STATE_KEY, newState);
+        this.context.globalState.update(this.stateKey(), newState);
     }
 
     /**
