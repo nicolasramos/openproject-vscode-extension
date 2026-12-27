@@ -17,6 +17,8 @@
     "command.openInBrowser.title": "OpenProject: Open in Browser",
     "command.testNotification.title": "OpenProject: Debug: Test Notification",
     "command.toggleFilter.title": "OpenProject: Toggle My Tasks Filter",
+    "command.filterByStatus.title": "OpenProject: Filter by Status",
+    "command.loadMore.title": "OpenProject: Load More",
     "command.copyToCommit.title": "OpenProject: Copy to Commit Message",
     "command.logTime.title": "OpenProject: Log Time"
 }

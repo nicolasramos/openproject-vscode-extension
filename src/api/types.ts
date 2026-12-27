@@ -182,6 +182,39 @@ export interface WorkPackageFilter {
 }
 
 /**
+ * Server-side work package list query.
+ * `offset` is the 1-based page number OpenProject expects, not an item skip.
+ * An empty `filters` array means no filter. Omit `filters` to use the open-status default.
+ */
+export interface WorkPackageQuery {
+    filters?: WorkPackageFilter[];
+    sortBy?: [string, 'asc' | 'desc'][];
+    pageSize?: number;
+    offset?: number;
+}
+
+/**
+ * Page request for collection endpoints such as projects.
+ * `offset` is the 1-based page number.
+ */
+export interface CollectionPageQuery {
+    pageSize?: number;
+    offset?: number;
+}
+
+/**
+ * One page of a HAL collection, plus enough data to know whether another page exists.
+ */
+export interface PagedResult<T> {
+    elements: T[];
+    total: number;
+    count: number;
+    pageSize: number;
+    offset: number;
+    hasMore: boolean;
+}
+
+/**
  * Request body for updating work package
  */
 export interface WorkPackageUpdateRequest {
